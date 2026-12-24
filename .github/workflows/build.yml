@@ -19,19 +19,25 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
-      - name: Signing key
-        env: { KS: "${{ secrets.KEYSTORE_BASE64 }}" }
+      - name: Stable debug key
+        env: { DKS: "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" }
         run: |
-          if [ -n "$KS" ]; then echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"; echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"; fi
+          # If the DEBUG_KEYSTORE_BASE64 secret is set, every build is signed with the same key,
+          # so new APKs install over old ones without uninstalling. Until then a random key is used.
+          if [ -n "$DKS" ]; then mkdir -p "$HOME/.android"; echo "$DKS" | base64 -d > "$HOME/.android/debug.keystore"; echo "Using fixed debug key."; else echo "No fixed debug key set; signature will change each build."; fi
       - name: Build
         working-directory: android
-        env: { KEYSTORE_PASSWORD: "${{ secrets.KEYSTORE_PASSWORD }}", KEY_ALIAS: "${{ secrets.KEY_ALIAS }}", KEY_PASSWORD: "${{ secrets.KEY_PASSWORD }}", SERVER: "${{ inputs.server || vars.SERVER_URL }}" }
+        env: { SERVER: "${{ inputs.server || vars.SERVER_URL }}" }
         run: |
           set -o pipefail
-          ./gradlew --stacktrace -PserverUrl="$SERVER" :app:assembleDebug :app:assembleRelease 2>&1 | tee build.log
+          ./gradlew --stacktrace -PserverUrl="$SERVER" :app:assembleDebug 2>&1 | tee build.log
       - name: Show errors
         if: failure()
         run: |
           grep -nE '^e: |error:|FAILURE|What went wrong' -A4 android/build.log | head -120
-      - uses: actions/upload-artifact@v4
-        with: { name: mehar-monitor-apks, path: 'android/app/build/outputs/apk/**/*.apk', if-no-files-found: error }
+      - name: Upload app (arm64, most phones)
+        uses: actions/upload-artifact@v4
+        with: { name: mehar-monitor, path: 'android/app/build/outputs/apk/arm64-v8a/debug/app-arm64-v8a-debug.apk', if-no-files-found: error }
+      - name: Upload app (universal fallback)
+        uses: actions/upload-artifact@v4
+        with: { name: mehar-monitor-universal, path: 'android/app/build/outputs/apk/universal/debug/app-universal-debug.apk', if-no-files-found: error }
