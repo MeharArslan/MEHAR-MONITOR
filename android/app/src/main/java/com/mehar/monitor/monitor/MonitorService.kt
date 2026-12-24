@@ -40,6 +40,7 @@ class MonitorService : LifecycleService() {
     private lateinit var places: LocationWatch
     private var sender: Sender? = null; private var sessionId: String? = null
     private var pendingScreen: JsonObject? = null; private var screenActive = false
+    private var wake: android.os.PowerManager.WakeLock? = null; private var wifi: android.net.wifi.WifiManager.WifiLock? = null
     private var flushing: Job? = null
 
     override fun onCreate() {
@@ -85,6 +86,9 @@ class MonitorService : LifecycleService() {
 
     private fun begin() {
         started = true; battery.start(); app.live.hold("monitor")
+        // Keep the CPU and Wi-Fi radio awake so the connection survives while the phone sleeps or the app is in the background.
+        try { wake = getSystemService(android.os.PowerManager::class.java).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "mehar:monitor").apply { setReferenceCounted(false); acquire() } } catch (_: Exception) {}
+        try { wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java).createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "mehar:wifi").apply { setReferenceCounted(false); acquire() } } catch (_: Exception) {}
         lifecycleScope.launch { app.live.messages.collect { try { onMessage(it) } catch (e: Exception) { stopSession("Something went wrong on the phone.", failed = true) } } }
         lifecycleScope.launch { app.live.connected.collect { publish() } }
         // A light "still here" every 15 minutes; the socket itself already tells the server about online and offline.
@@ -175,6 +179,7 @@ class MonitorService : LifecycleService() {
 
     override fun onDestroy() {
         closeSession(); if (started) { battery.stop(); places.stop() }; started = false; app.live.release("monitor"); _state.value = MonitorState()
+        try { wake?.release() } catch (_: Exception) {}; wake = null; try { wifi?.release() } catch (_: Exception) {}; wifi = null
         getSystemService(android.app.NotificationManager::class.java).cancel(Notices.ID_LINK); super.onDestroy()
     }
 

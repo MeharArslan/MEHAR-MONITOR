@@ -34,6 +34,11 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try { val sw = java.io.StringWriter(); e.printStackTrace(java.io.PrintWriter(sw)); filesDir.resolve("last_crash.txt").writeText("${java.util.Date()}\nrole=${store.role.value} v1\n\n$sw") } catch (_: Throwable) {}
+            prev?.uncaughtException(t, e)
+        }
         store = Store(this); db = MonitorDb.open(this); notices = Notices(this)
         net = Net(store) { scope.launch { signedOut() } }
         live = Live(this, net, store, scope); repo = ParentRepo(this)
