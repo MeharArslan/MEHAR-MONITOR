@@ -26,7 +26,7 @@ class Notices(private val c: Context) {
 
     init {
         nm.createNotificationChannels(listOf(
-            NotificationChannel(LINK, "Monitoring service", NotificationManager.IMPORTANCE_LOW).apply { description = "Android requires this notice while the monitoring service runs." },
+            NotificationChannel(LINK, "Service", NotificationManager.IMPORTANCE_LOW).apply { description = "Android requires this notice while the app runs in the background."; setShowBadge(false) },
             NotificationChannel(SESSIONS, "Sessions", NotificationManager.IMPORTANCE_DEFAULT), NotificationChannel(PRESENCE, "Online and offline", NotificationManager.IMPORTANCE_LOW),
             NotificationChannel(BATTERY, "Battery", NotificationManager.IMPORTANCE_DEFAULT), NotificationChannel(SECURITY, "Linking and security", NotificationManager.IMPORTANCE_HIGH),
         ))
@@ -37,8 +37,8 @@ class Notices(private val c: Context) {
 
     /** The mandatory foreground-service notification. Same text whether or not a session is live, so it adds no live indicator of its own. */
     fun link(ready: Boolean, connected: Boolean): Notification = base(LINK).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open())
-        .setContentTitle("Monitoring is on")
-        .setContentText(when { !ready -> "Open the app once to finish turning it on."; !connected -> "Waiting for the internet."; else -> "Linked to your parent's account." })
+        .setContentTitle("App is running")
+        .setContentText(when { !ready -> "Open the app once to finish setup."; !connected -> "Waiting for the internet."; else -> "" }).setShowWhen(false)
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).build()
 
     /** Parent side only. */

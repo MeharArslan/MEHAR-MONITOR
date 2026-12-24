@@ -79,13 +79,16 @@ fun NavHostController.tab(route: String) = navigate(route) { popUpTo(graph.findS
             composable("mic/{id}") { e -> of(e.arguments?.getString("id")) { MicScreen(it, back) } }
             composable("location/{id}") { e -> of(e.arguments?.getString("id")) { LocationScreen(it, back) } }
             composable("battery/{id}") { e -> of(e.arguments?.getString("id")) { BatteryScreen(it, back) } }
+            composable("screen/{id}") { e -> of(e.arguments?.getString("id")) { ScreenScreen(it, back) } }
+            composable("usage/{id}") { e -> of(e.arguments?.getString("id")) { UsageScreen(it, back) } }
+            composable("geofences/{id}") { e -> of(e.arguments?.getString("id")) { GeofenceScreen(it, back) } }
         }
     }
 }
 
 @Composable fun batteryColor(d: Device): Color { val s = LocalSignals.current; return when { d.battery == null -> MaterialTheme.colorScheme.outline; d.charging == true -> s.good; d.battery <= d.lowBattery -> s.live; else -> MaterialTheme.colorScheme.onSurface } }
 fun batteryText(d: Device) = d.battery?.let { "$it%" + if (d.charging == true) ", charging" else "" } ?: "Unknown"
-@Composable fun OnlinePill(d: Device) { val s = LocalSignals.current; if (d.session != null) Pill(if (d.session.kind == "camera") "Camera live" else "Mic live", s.live) else if (d.online) Pill("Online", s.good) else Pill("Offline", MaterialTheme.colorScheme.outline) }
+@Composable fun OnlinePill(d: Device) { val s = LocalSignals.current; if (d.session != null) Pill(when (d.session.kind) { "camera" -> "Camera live"; "screen" -> "Screen live"; else -> "Mic live" }, s.live) else if (d.online) Pill("Online", s.good) else Pill("Offline", MaterialTheme.colorScheme.outline) }
 
 @Composable private fun Stat(modifier: Modifier, icon: ImageVector, value: String, label: String, tint: Color, onClick: () -> Unit) = Card(onClick, modifier, colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer)) {
     Column(Modifier.fillMaxWidth().padding(16.dp)) { Icon(icon, null, Modifier.size(22.dp), tint = tint); Spacer(Modifier.height(12.dp)); Text(value, style = MaterialTheme.typography.headlineSmall, maxLines = 1); Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
@@ -97,8 +100,9 @@ fun batteryText(d: Device) = d.battery?.let { "$it%" + if (d.charging == true) "
         if (devices.isEmpty()) item("none") { if (list == null || loaded == null) Loading() else if (loaded != "") ErrorNote(loaded.orEmpty()) { scope.launch { app.repo.refresh() } } else Empty(Icons.Rounded.AddLink, "No phone linked yet", "Install this app on the other phone, choose \"This phone will be monitored\" and scan your code.", "Show my code") { nav.navigate("pair") } }
         else {
             // Whatever is live right now comes before everything else.
-            items(devices.filter { it.session != null }, { "live" + it.id }) { d -> val cam = d.session!!.kind == "camera"
-                Panel(onClick = { nav.navigate((if (cam) "camera/" else "mic/") + d.id) }, color = s.live) { Row(verticalAlignment = Alignment.CenterVertically) { Icon(if (cam) Icons.Rounded.Videocam else Icons.Rounded.Mic, null, tint = Color.White); Spacer(Modifier.width(12.dp)); Text("${if (cam) "Camera" else "Microphone"} is live on ${d.name}", Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.titleMedium); Text(clock(now() - millis(d.session.since)), color = Color.White) } } }
+            items(devices.filter { it.session != null }, { "live" + it.id }) { d -> val k = d.session!!.kind
+                val route = when (k) { "camera" -> "camera/"; "screen" -> "screen/"; else -> "mic/" }; val icon = when (k) { "camera" -> Icons.Rounded.Videocam; "screen" -> Icons.Rounded.ScreenShare; else -> Icons.Rounded.Mic }; val what = when (k) { "camera" -> "Camera"; "screen" -> "Screen"; else -> "Microphone" }
+                Panel(onClick = { nav.navigate(route + d.id) }, color = s.live) { Row(verticalAlignment = Alignment.CenterVertically) { Icon(icon, null, tint = Color.White); Spacer(Modifier.width(12.dp)); Text("$what is live on ${d.name}", Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.titleMedium); Text(clock(now() - millis(d.session.since)), color = Color.White) } } }
             item("s1") { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Stat(Modifier.weight(1f), Icons.Rounded.Devices, "${devices.size}", "Linked phones", MaterialTheme.colorScheme.primary) { nav.tab("devices") }
                 Stat(Modifier.weight(1f), Icons.Rounded.Wifi, "${devices.count { it.online }}", "Online, ${devices.count { !it.online }} offline", s.good) { nav.tab("devices") }
@@ -135,6 +139,9 @@ fun batteryText(d: Device) = d.battery?.let { "$it%" + if (d.charging == true) "
     item { row(Icons.Rounded.Mic, "Microphone", "Listen without the camera") { open("mic") } }
     item { row(Icons.Rounded.LocationOn, "Location", "Map and history") { open("location") } }
     item { row(Icons.Rounded.BatteryFull, "Battery", "Level, temperature and alerts") { open("battery") } }
+    item { row(Icons.Rounded.ScreenShare, "Screen share", "See the phone's screen") { open("screen") } }
+    item { row(Icons.Rounded.Apps, "Screen time", "Which apps were used today") { open("usage") } }
+    item { row(Icons.Rounded.MyLocation, "Places & alerts", "Arrive and leave alerts") { open("geofences") } }
     item { row(Icons.Rounded.PhotoLibrary, "Photos and recordings", "Saved on this phone") { nav.navigate("media") } }
     item { row(Icons.Rounded.Timer, "Session history", "Every camera and microphone session") { nav.navigate("sessions") } }
     item { row(Icons.Rounded.Settings, "Settings", "Theme, data and account") { nav.navigate("settings") } }
@@ -150,6 +157,11 @@ fun batteryText(d: Device) = d.battery?.let { "$it%" + if (d.charging == true) "
         item { Panel { Line(Icons.Rounded.PhoneAndroid, d.model.ifBlank { d.name }, d.android) { OnlinePill(d) }; if (d.online && d.service == "limited") { Spacer(Modifier.height(12.dp)); Text("Camera and microphone need one tap on that phone first. Android asks for this after a restart.", color = s.warn) } } }
         item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Stat(Modifier.weight(1f), Icons.Rounded.Videocam, "Camera", if (d.can("camera")) "Allowed" else "Not allowed", s.info) { nav.navigate("camera/${d.id}") }; Stat(Modifier.weight(1f), Icons.Rounded.Mic, "Listen", if (d.can("microphone")) "Allowed" else "Not allowed", s.info) { nav.navigate("mic/${d.id}") } } }
         item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Stat(Modifier.weight(1f), Icons.Rounded.LocationOn, "Location", if (!d.can("location")) "Not allowed" else if (!d.locationOn) "Stopped" else ago(d.locationAt), MaterialTheme.colorScheme.primary) { nav.navigate("location/${d.id}") }; Stat(Modifier.weight(1f), Icons.Rounded.BatteryFull, d.battery?.let { "$it%" } ?: "-", if (d.charging == true) "Charging" else "Battery", batteryColor(d)) { nav.navigate("battery/${d.id}") } } }
+        item { Panel {
+            Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { nav.navigate("screen/${d.id}") }) { Line(Icons.Rounded.ScreenShare, "Screen share", "See the phone's screen (it approves once)") { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null) } }; HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { nav.navigate("usage/${d.id}") }) { Line(Icons.Rounded.Apps, "Screen time", "Which apps were used today") { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null) } }; HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { nav.navigate("geofences/${d.id}") }) { Line(Icons.Rounded.MyLocation, "Places & alerts", "Get told on arrival or leaving") { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null) } }
+        } }
         item { Heading("Status") }
         item { Panel { Fact("Last seen", if (d.online) "Now" else stamp(d.lastSeen)); Fact("Last synchronization", stamp(d.lastSync)); Fact("Network", d.network); Fact("Monitoring service", when (d.service) { "ready" -> "Ready"; "limited" -> "Needs a tap"; else -> "Off" }); Fact("Login email", d.email); Fact("Linked since", stamp(d.linkedAt)); Fact("Device ID", d.id.take(8)) } }
         item { Heading("Permissions") }

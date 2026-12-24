@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Mehar Monitor</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  :root { --bg:#0f1420; --card:#1a2233; --card2:#222c42; --line:#2c3850; --fg:#e8edf6; --mut:#9aa7bd; --pri:#4f8cff; --good:#34c759; --live:#ff3b30; --warn:#ff9f0a; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f2f5fa; --card:#fff; --card2:#f6f8fc; --line:#e2e8f2; --fg:#101620; --mut:#5a6578; } }
+  * { box-sizing:border-box; } body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 -apple-system,Segoe UI,Roboto,system-ui,sans-serif; }
+  a { color:var(--pri); } .wrap { max-width:1000px; margin:0 auto; padding:16px; }
+  header { display:flex; align-items:center; gap:12px; padding:14px 16px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:5; }
+  header h1 { font-size:18px; margin:0; flex:1; } .btn { background:var(--pri); color:#fff; border:0; border-radius:10px; padding:10px 16px; font-size:15px; cursor:pointer; }
+  .btn.ghost { background:transparent; color:var(--pri); border:1px solid var(--line); } .btn.sm { padding:6px 12px; font-size:13px; border-radius:8px; }
+  .btn.danger { background:transparent; color:var(--live); border:1px solid var(--line); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin:12px 0; }
+  .row { display:flex; align-items:center; gap:12px; } .row.wrap { flex-wrap:wrap; } .spacer { flex:1; } .mut { color:var(--mut); } .sm { font-size:13px; }
+  .pill { font-size:12px; padding:3px 10px; border-radius:999px; font-weight:600; } .pill.good{background:rgba(52,199,89,.16);color:var(--good);} .pill.live{background:rgba(255,59,48,.16);color:var(--live);} .pill.off{background:rgba(154,167,189,.16);color:var(--mut);} .pill.warn{background:rgba(255,159,10,.16);color:var(--warn);}
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:12px; }
+  .dev { cursor:pointer; } .dev:hover { border-color:var(--pri); }
+  input,select { width:100%; background:var(--card2); border:1px solid var(--line); border-radius:10px; padding:11px 12px; color:var(--fg); font-size:15px; margin:6px 0; }
+  label { font-size:13px; color:var(--mut); } .stat { font-size:28px; font-weight:700; } #map { height:320px; border-radius:12px; overflow:hidden; margin-top:8px; }
+  .bar { height:7px; background:var(--card2); border-radius:999px; overflow:hidden; } .bar > i { display:block; height:100%; background:var(--pri); }
+  .line { display:flex; gap:10px; padding:9px 0; border-bottom:1px solid var(--line); } .line:last-child{border:0;} .tag{font-size:11px;padding:2px 8px;border-radius:6px;background:var(--card2);color:var(--mut);}
+  .tabs { display:flex; gap:6px; flex-wrap:wrap; margin:10px 0; } .tab { padding:7px 13px; border-radius:999px; border:1px solid var(--line); background:transparent; color:var(--fg); cursor:pointer; font-size:13px; } .tab.on { background:var(--pri); color:#fff; border-color:var(--pri); }
+  .hide { display:none !important; } .center { text-align:center; padding:40px 16px; color:var(--mut); }
+  dialog { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:14px; padding:18px; max-width:420px; width:92%; } dialog::backdrop{background:rgba(0,0,0,.5);}
+  .err { color:var(--live); font-size:13px; margin:6px 0; }
+</style>
+</head>
+<body>
+<div id="login" class="wrap" style="max-width:380px; padding-top:8vh;">
+  <div style="text-align:center; margin-bottom:18px;"><div style="font-size:40px">🛡️</div><h1 style="margin:8px 0 2px">Mehar Monitor</h1><div class="mut sm">Parent dashboard</div></div>
+  <div class="card">
+    <label>Email</label><input id="email" type="email" autocomplete="username" />
+    <label>Password</label><input id="password" type="password" autocomplete="current-password" />
+    <div id="loginErr" class="err"></div>
+    <button class="btn" style="width:100%; margin-top:8px" onclick="doLogin()">Sign in</button>
+    <p class="mut sm" style="margin-top:14px">Live camera, microphone and screen viewing stay in the Android app. This dashboard shows status, location, battery, screen time and alerts.</p>
+  </div>
+</div>
+
+<div id="appView" class="hide">
+  <header><span style="font-size:22px">🛡️</span><h1>Mehar Monitor</h1><span id="whoami" class="mut sm"></span><button class="btn ghost sm" onclick="logout()">Sign out</button></header>
+  <div class="wrap">
+    <div id="home">
+      <div class="row"><h2 style="flex:1">Devices</h2><button class="btn ghost sm" onclick="load()">Refresh</button></div>
+      <div id="devices" class="grid"></div>
+      <div class="row" style="margin-top:20px"><h2 style="flex:1">Alerts</h2><span id="unread" class="pill warn hide"></span></div>
+      <div id="alerts" class="card"></div>
+    </div>
+    <div id="detail" class="hide"></div>
+  </div>
+</div>
+
+<dialog id="dlg"><div id="dlgBody"></div></dialog>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const S = { base:location.origin, access:localStorage.getItem('mm_a'), refresh:localStorage.getItem('mm_r'), devices:[], map:null };
+const $ = id => document.getElementById(id);
+const esc = s => (s??'').toString().replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function saveTok(a,r){ S.access=a; S.refresh=r; localStorage.setItem('mm_a',a); localStorage.setItem('mm_r',r); }
+function clearTok(){ S.access=S.refresh=null; localStorage.removeItem('mm_a'); localStorage.removeItem('mm_r'); }
+
+async function api(path, opts={}, retry=true) {
+  const r = await fetch(S.base+path, { ...opts, headers:{ 'Content-Type':'application/json', ...(S.access?{Authorization:'Bearer '+S.access}:{}), ...(opts.headers||{}) } });
+  if (r.status===401 && retry && S.refresh) { const ok = await renew(); if (ok) return api(path, opts, false); logout(); throw new Error('Session expired'); }
+  if (!r.ok) { let m='Error '+r.status; try{ m=(await r.json()).message||m; }catch{} throw new Error(m); }
+  return r.status===204 ? null : r.json();
+}
+async function renew(){ try { const r=await fetch(S.base+'/v1/auth/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({refresh:S.refresh})}); if(!r.ok) return false; const t=await r.json(); saveTok(t.access,t.refresh); return true; } catch { return false; } }
+
+async function doLogin(){
+  $('loginErr').textContent=''; const email=$('email').value.trim(), password=$('password').value;
+  if(!email||!password){ $('loginErr').textContent='Enter your email and password.'; return; }
+  try { const t=await fetch(S.base+'/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password,label:'Web dashboard'})}); if(!t.ok){ const e=await t.json().catch(()=>({})); throw new Error(e.message||'Sign in failed.'); } const d=await t.json(); saveTok(d.access,d.refresh); localStorage.setItem('mm_name',d.user?.name||''); start(); }
+  catch(e){ $('loginErr').textContent=e.message; }
+}
+function logout(){ clearTok(); $('appView').classList.add('hide'); $('login').classList.remove('hide'); }
+
+const ago = iso => { if(!iso) return 'never'; const s=(Date.now()-new Date(iso).getTime())/1000; if(s<60)return'just now'; if(s<3600)return Math.floor(s/60)+'m ago'; if(s<86400)return Math.floor(s/3600)+'h ago'; return Math.floor(s/86400)+'d ago'; };
+const dur = sec => sec>=3600?`${Math.floor(sec/3600)}h ${Math.floor(sec%3600/60)}m`:sec>=60?`${Math.floor(sec/60)}m`:`${sec}s`;
+const words = t => ({paired:'Phone linked',unlinked:'Phone unlinked',online:'Came online',offline:'Went offline',battery:'Battery',low_battery:'Low battery',location:'Location updated',camera_started:'Camera opened',camera_ended:'Camera closed',microphone_started:'Mic opened',microphone_ended:'Mic closed',screen_started:'Screen opened',screen_ended:'Screen closed',geofence_enter:'Arrived',geofence_leave:'Left',image_captured:'Photo saved',recording_saved:'Recording saved',connection_failed:'Session failed'}[t]||t.replace(/_/g,' '));
+
+function devPill(d){ if(d.session) return `<span class="pill live">${d.session.kind==='camera'?'Camera':d.session.kind==='screen'?'Screen':'Mic'} live</span>`; return d.online?'<span class="pill good">Online</span>':'<span class="pill off">Offline</span>'; }
+
+async function load(){
+  try {
+    S.devices = await api('/v1/devices');
+    $('devices').innerHTML = S.devices.length ? S.devices.map(d=>`
+      <div class="card dev" onclick="openDevice('${d.id}')">
+        <div class="row"><b style="flex:1">${esc(d.name)}</b>${devPill(d)}</div>
+        <div class="mut sm" style="margin-top:6px">${d.online?`${d.battery??'?'}%${d.charging?' ⚡':''} · ${esc(d.network||'')}`:`Last seen ${ago(d.lastSeen)}`}</div>
+        ${d.lat?`<div class="mut sm">📍 updated ${ago(d.locationAt)}</div>`:''}
+      </div>`).join('') : '<div class="center">No phone linked yet. Add one from the Android app.</div>';
+    const n = await api('/v1/notifications');
+    $('unread').textContent = n.unread+' unread'; $('unread').classList.toggle('hide', !n.unread);
+    $('alerts').innerHTML = n.items.length ? n.items.slice(0,20).map(x=>`<div class="line"><div style="flex:1"><b>${esc(x.title)}</b><div class="mut sm">${esc(x.body||'')}</div></div><span class="mut sm">${ago(x.at)}</span></div>`).join('') : '<div class="center">No alerts.</div>';
+    if (n.unread) api('/v1/notifications/read',{method:'POST'}).catch(()=>{});
+  } catch(e){ console.warn(e); }
+}
+
+let detailId=null, detailTab='location';
+async function openDevice(id){ detailId=id; detailTab='location'; $('home').classList.add('hide'); $('detail').classList.remove('hide'); renderDetail(); }
+function back(){ detailId=null; if(S.map){S.map.remove();S.map=null;} $('detail').classList.add('hide'); $('home').classList.remove('hide'); load(); }
+
+async function renderDetail(){
+  const d = S.devices.find(x=>x.id===detailId); if(!d){ back(); return; }
+  if(S.map){S.map.remove();S.map=null;}
+  $('detail').innerHTML = `
+    <div class="row"><button class="btn ghost sm" onclick="back()">← Back</button><h2 style="flex:1;margin:0 0 0 8px">${esc(d.name)}</h2>${devPill(d)}</div>
+    <div class="grid" style="margin-top:12px">
+      <div class="card"><div class="mut sm">Battery</div><div class="stat" style="color:${d.charging?'var(--good)':(d.battery!=null&&d.battery<=d.lowBattery?'var(--live)':'var(--fg)')}">${d.battery!=null?d.battery+'%':'–'}</div><div class="mut sm">${d.charging?'Charging':d.charging===false?'Not charging':'Unknown'}${d.batteryTemp?' · '+d.batteryTemp.toFixed(1)+'°C':''}</div></div>
+      <div class="card"><div class="mut sm">Network</div><div class="stat" style="font-size:20px">${esc(d.network||'Unknown')}</div><div class="mut sm">${d.online?'Online now':'Last seen '+ago(d.lastSeen)}</div></div>
+      <div class="card"><div class="mut sm">Location</div><div class="stat" style="font-size:20px">${d.lat?ago(d.locationAt):'No data'}</div><div class="mut sm">${d.accuracy?'±'+Math.round(d.accuracy)+' m':''}</div></div>
+    </div>
+    <div class="tabs">
+      ${['location','activity','screentime','places'].map(t=>`<button class="tab ${t===detailTab?'on':''}" onclick="setTab('${t}')">${({location:'Location',activity:'Activity',screentime:'Screen time',places:'Places & alerts'})[t]}</button>`).join('')}
+    </div>
+    <div id="tabBody"></div>`;
+  renderTab(d);
+}
+function setTab(t){ detailTab=t; const d=S.devices.find(x=>x.id===detailId); document.querySelectorAll('.tab').forEach(b=>b.classList.remove('on')); renderDetail(); }
+
+async function renderTab(d){
+  const body=$('tabBody'); body.innerHTML='<div class="center">Loading…</div>';
+  try {
+    if(detailTab==='location'){
+      if(!d.lat){ body.innerHTML='<div class="card center">No location yet.</div>'; return; }
+      const places=await api(`/v1/devices/${d.id}/locations?limit=200`);
+      body.innerHTML=`<div class="card"><div id="map"></div><div class="mut sm" style="margin-top:8px">${d.lat.toFixed(5)}, ${d.lng.toFixed(5)} · <a href="https://www.openstreetmap.org/?mlat=${d.lat}&mlon=${d.lng}#map=16/${d.lat}/${d.lng}" target="_blank">Open map</a></div></div>`;
+      S.map=L.map('map').setView([d.lat,d.lng],16); L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(S.map);
+      if(places.length>1) L.polyline(places.map(p=>[p.lat,p.lng]),{color:'#4f8cff',opacity:.6}).addTo(S.map);
+      if(d.accuracy) L.circle([d.lat,d.lng],{radius:Math.min(Math.max(d.accuracy,5),5000),color:'#4f8cff',fillOpacity:.1}).addTo(S.map);
+      L.marker([d.lat,d.lng]).addTo(S.map).bindPopup(esc(d.name));
+    } else if(detailTab==='activity'){
+      const a=await api(`/v1/activity?deviceId=${d.id}`);
+      body.innerHTML=`<div class="card"><div class="row"><b style="flex:1">Recent activity</b><button class="btn danger sm" onclick="clearActivity()">Clear log</button></div>${a.length?a.map(x=>`<div class="line"><div style="flex:1">${esc(words(x.type))}<div class="mut sm">${esc(x.detail||'')}</div></div><span class="mut sm">${ago(x.at)}</span></div>`).join(''):'<div class="center">Nothing yet.</div>'}</div>`;
+    } else if(detailTab==='screentime'){
+      const u=await api(`/v1/devices/${d.id}/usage`); const items=(u.items||[]).sort((a,b)=>b.seconds-a.seconds); const max=items[0]?.seconds||1;
+      body.innerHTML=`<div class="card">${items.length?`<div class="mut sm" style="margin-bottom:8px">Today${u.at?' · updated '+ago(u.at):''}</div>`+items.slice(0,30).map(x=>`<div style="padding:7px 0"><div class="row"><span style="flex:1">${esc(x.label||x.package)}</span><span class="mut sm">${dur(x.seconds)}</span></div><div class="bar"><i style="width:${Math.round(x.seconds/max*100)}%"></i></div></div>`).join(''):'<div class="center">No screen-time data. Turn on “App usage” on the phone.</div>'}</div>`;
+    } else if(detailTab==='places'){
+      const g=await api(`/v1/devices/${d.id}/geofences`);
+      body.innerHTML=`<div class="card"><div class="row"><b style="flex:1">Geofenced places</b>${d.lat?`<button class="btn sm" onclick="addGeofence()">Add current location</button>`:''}</div><p class="mut sm">Get an alert when ${esc(d.name)} arrives at or leaves a place.</p>${g.length?g.map(z=>`<div class="line"><div style="flex:1">📍 ${esc(z.name)}<div class="mut sm">within ${z.radiusM>=1000?(z.radiusM/1000)+' km':z.radiusM+' m'}</div></div><button class="btn danger sm" onclick="delGeofence('${z.id}')">Delete</button></div>`).join(''):'<div class="center">No places yet.</div>'}</div>`;
+    }
+  } catch(e){ body.innerHTML=`<div class="card err">${esc(e.message)}</div>`; }
+}
+
+async function clearActivity(){ if(!confirm('Clear the whole activity log? This cannot be undone.')) return; await api('/v1/activity',{method:'DELETE'}); renderTab(S.devices.find(x=>x.id===detailId)); }
+async function delGeofence(id){ if(!confirm('Delete this place?')) return; await api('/v1/geofences/'+id,{method:'DELETE'}); renderTab(S.devices.find(x=>x.id===detailId)); }
+function addGeofence(){
+  const d=S.devices.find(x=>x.id===detailId);
+  $('dlgBody').innerHTML=`<h3 style="margin:0 0 10px">New place</h3><label>Name</label><input id="gfName" placeholder="Home, School…" /><label>Radius</label><select id="gfRad"><option value="150">150 m</option><option value="300" selected>300 m</option><option value="500">500 m</option><option value="1000">1 km</option><option value="2000">2 km</option></select><div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn ghost sm" onclick="dlg.close()">Cancel</button><button class="btn sm" onclick="saveGeofence('${d.id}',${d.lat},${d.lng})">Add</button></div>`;
+  dlg.showModal();
+}
+async function saveGeofence(id,lat,lng){ const name=$('gfName').value.trim(); if(!name) return; const radiusM=+$('gfRad').value; dlg.close(); await api(`/v1/devices/${id}/geofences`,{method:'POST',body:JSON.stringify({name,lat,lng,radiusM})}); renderTab(S.devices.find(x=>x.id===id)); }
+
+function start(){ $('login').classList.add('hide'); $('appView').classList.remove('hide'); $('whoami').textContent=localStorage.getItem('mm_name')||''; load(); clearInterval(S.poll); S.poll=setInterval(()=>{ if(detailId) renderDetail(); else load(); }, 15000); }
+if (S.access) start(); else logout();
+</script>
+</body>
+</html>

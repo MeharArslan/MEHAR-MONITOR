@@ -63,3 +63,24 @@ class LocationWatch(c: Context, private val onPlace: (Location) -> Unit) {
     fun once() { try { providers().forEach { @Suppress("DEPRECATION") lm.requestSingleUpdate(it, listener, Looper.getMainLooper()) } } catch (_: Exception) {} }
     fun stop() { every = 0; lm.removeUpdates(listener) }
 }
+
+// --- App usage (screen time). Needs the "usage access" special permission, granted by the user in settings. ---
+fun hasUsageAccess(c: Context): Boolean {
+    val ao = c.getSystemService(android.app.AppOpsManager::class.java) ?: return false
+    val mode = if (Build.VERSION.SDK_INT >= 29) ao.unsafeCheckOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), c.packageName)
+    else @Suppress("DEPRECATION") ao.checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), c.packageName)
+    return mode == android.app.AppOpsManager.MODE_ALLOWED
+}
+data class AppUse(val pkg: String, val label: String, val seconds: Long)
+fun appUsageToday(c: Context): List<AppUse> {
+    if (!hasUsageAccess(c)) return emptyList()
+    val usm = c.getSystemService(android.app.usage.UsageStatsManager::class.java) ?: return emptyList()
+    val cal = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }
+    val stats = usm.queryUsageStats(android.app.usage.UsageStatsManager.INTERVAL_DAILY, cal.timeInMillis, System.currentTimeMillis()) ?: return emptyList()
+    val pm = c.packageManager
+    val merged = HashMap<String, Long>(); stats.forEach { if (it.totalTimeInForeground > 0) merged[it.packageName] = (merged[it.packageName] ?: 0) + it.totalTimeInForeground }
+    return merged.entries.filter { it.value > 60_000 && it.key != c.packageName }.sortedByDescending { it.value }.take(50).map {
+        val label = try { pm.getApplicationLabel(pm.getApplicationInfo(it.key, 0)).toString() } catch (_: Exception) { it.key }
+        AppUse(it.key, label, it.value / 1000)
+    }
+}

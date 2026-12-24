@@ -109,3 +109,33 @@ import kotlinx.coroutines.launch
     }
 }
 @Composable fun SessionLine(p: PastSession, withName: Boolean = false) = Line(if (p.kind == "camera") Icons.Rounded.Videocam else Icons.Rounded.Mic, if (withName) p.deviceName else if (p.state == "failed") "Did not start" else "Ended by ${when (p.endedBy) { "parent" -> "you"; "device" -> "the phone"; else -> "the connection" }}", stamp(p.requestedAt) + if (p.state == "failed") "\n${p.reason.orEmpty()}" else "", if (p.state == "failed") LocalSignals.current.warn else MaterialTheme.colorScheme.outline) { Text(if (p.state == "failed") "" else clock(p.seconds * 1000)) }
+
+@Composable fun ScreenScreen(d: Device, back: () -> Unit) {
+    val vm: LiveViewModel = viewModel(); val s by vm.state.collectAsStateWithLifecycle(); val snack = remember { SnackbarHostState() }; val live = s.phase == Phase.LIVE; var pick by remember { mutableStateOf(false) }
+    StayAwake(s.phase != Phase.IDLE); Messages(s, vm, snack); LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.stop() }
+    Page(d.name, back, snack, { Box(Modifier.padding(end = 16.dp)) { if (s.phase == Phase.IDLE) OnlinePill(d) else HealthPill(s.health, s.phase) } }) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad)) {
+            Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black), Alignment.Center) {
+                if (s.videos.isNotEmpty()) Column(Modifier.fillMaxSize()) { s.videos.forEach { t -> key(t.id()) { Picture(t, Modifier.fillMaxWidth().weight(1f)) {} } } }
+                when {
+                    s.phase == Phase.IDLE -> Column(Modifier.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Rounded.ScreenShare, null, Modifier.size(46.dp), tint = Color(0xFF9DADC6)); Spacer(Modifier.height(14.dp))
+                        Text(s.problem ?: when { !d.online -> "${d.name} is offline. Last seen ${ago(d.lastSeen)}."; else -> "${d.name} must tap once to allow screen sharing. Android shows its own cast icon while the screen is shared." }, color = Color.White, textAlign = TextAlign.Center)
+                    }
+                    !live || s.videos.isEmpty() -> CircularProgressIndicator(color = Color.White)
+                }
+                if (s.phase != Phase.IDLE) Row(Modifier.align(Alignment.TopStart).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { if (s.since > 0) Badge(containerColor = LocalSignals.current.live, contentColor = Color.White) { Text(" SCREEN ${clock(now() - s.since)} ", Modifier.padding(3.dp)) }; if (s.recordingSince > 0) Badge(containerColor = Color.White, contentColor = Color.Black) { Text(" REC ${clock(now() - s.recordingSince)} ", Modifier.padding(3.dp)) } }
+            }
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+                if (s.phase == Phase.IDLE) BigButton("Share screen", enabled = d.online) { vm.start(d.id, d.name, "screen") }
+                else {
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
+                        Control(Icons.Rounded.FiberManualRecord, if (s.recordingSince > 0) "Stop" else "Record", on = s.recordingSince > 0, enabled = live || s.recordingSince > 0) { vm.toggleRecording() }
+                        Box { Control(Icons.Rounded.HighQuality, s.quality.replaceFirstChar { it.uppercase() }, enabled = live) { pick = true }; DropdownMenu(pick, { pick = false }) { listOf("low" to "Low, saves data", "medium" to "Medium", "high" to "High").forEach { (k, l) -> DropdownMenuItem({ Text(l) }, { pick = false; vm.quality(k) }, trailingIcon = { if (s.quality == k) Icon(Icons.Rounded.Check, null) }) } } }
+                    }
+                    Spacer(Modifier.height(10.dp)); BigButton("End session", danger = true) { vm.stop() }
+                }
+            }
+        }
+    }
+}

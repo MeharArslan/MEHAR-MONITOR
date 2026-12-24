@@ -145,3 +145,20 @@ test('server restart: open sessions are closed and devices marked offline', asyn
 test('login attempts are limited', async () => {
   const lim = await buildApp({ db, cfg: { ...cfg, authPerMinute: 3 } }); const codes = []; for (let i = 0; i < 5; i++) codes.push((await lim.inject({ method: 'POST', url: '/v1/auth/login', payload: { email: 'a@b.co', password: 'x' } })).statusCode); assert.deepEqual(codes, [401, 401, 401, 429, 429]); await lim.close();
 });
+
+test('new features: screen session, geofence alerts, app usage, clear activity', async () => {
+  const p = await parent(); const d = await pair(p); const dw = await ready(d); const pw = await socket(p.access); await pause(100);
+  pw.tell({ t: 'session.start', deviceId: d.deviceId, kind: 'screen' }); const ss = await dw.next('session.start'); assert.equal(ss.kind, 'screen');
+  dw.tell({ t: 'session.live', sessionId: ss.sessionId }); await pw.next('session.live'); dw.tell({ t: 'session.stop', sessionId: ss.sessionId }); await pw.next('session.ended');
+  const g = await http('POST', `/v1/devices/${d.deviceId}/geofences`, p.access, { name: 'Home', lat: 31.5, lng: 74.3, radiusM: 200 }); assert.equal(g.s, 200);
+  const t0 = Date.now();
+  dw.tell({ t: 'locations', items: [{ lat: 31.5001, lng: 74.3001, acc: 5, at: t0 }] }); await dw.next('locations.saved');
+  dw.tell({ t: 'locations', items: [{ lat: 31.6, lng: 74.4, acc: 5, at: t0 + 1000 }] }); await dw.next('locations.saved'); await pause(150);
+  assert.ok((await http('GET', `/v1/activity?deviceId=${d.deviceId}`, p.access)).b.map((a) => a.type).includes('geofence_leave'), 'geofence leave fired');
+  assert.equal((await http('GET', `/v1/devices/${d.deviceId}/geofences`, p.access)).b.length, 1);
+  dw.tell({ t: 'app_usage', items: [{ package: 'com.whatsapp', label: 'WhatsApp', seconds: 3600 }, { package: 'com.instagram', label: 'Instagram', seconds: 1800 }] }); await pause(150);
+  const u = (await http('GET', `/v1/devices/${d.deviceId}/usage`, p.access)).b; assert.equal(u.items.length, 2); assert.equal(u.items[0].label, 'WhatsApp');
+  await http('DELETE', '/v1/activity', p.access); assert.equal((await http('GET', '/v1/activity?', p.access)).b.length, 0);
+  await app.dailySummary(); // runs without error even right after a clear
+  [pw, dw].forEach((k) => k.close());
+});

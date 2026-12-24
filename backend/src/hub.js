@@ -13,6 +13,7 @@ export function makeHub({ db, cfg, log }) {
   const live = new Map(); // sessionId -> { id, ownerId, deviceId, kind, parent, timer, drop }
   const offTimers = new Map(); // deviceId -> timer
   let closing = false;
+  const haversine = (la1, lo1, la2, lo2) => { const R = 6371000, r = Math.PI / 180, a = Math.sin((la2 - la1) * r / 2) ** 2 + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin((lo2 - lo1) * r / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(a)); };
 
   const toUser = (id, m) => { for (const ws of users.get(id) ?? []) say(ws, m); };
   const toDevice = (id, m) => say(devices.get(id), m);
@@ -44,21 +45,21 @@ export function makeHub({ db, cfg, log }) {
     const m = { t: 'session.ended', ...pub(s), by, reason };
     toDevice(s.deviceId, m); toUser(s.ownerId, m);
     const d = await devRow(s.deviceId); if (!d) return;
-    const label = s.kind === 'camera' ? 'Camera' : 'Microphone';
+    const label = s.kind === 'camera' ? 'Camera' : s.kind === 'screen' ? 'Screen' : 'Microphone';
     const secs = row?.live_at ? Math.round((row.ended_at - row.live_at) / 1000) : 0;
     if (state === 'failed') { await activity(s.ownerId, d, 'connection_failed', `${label}: ${reason}`); await notify(s.ownerId, d, 'connection_failed', `${label} session could not start`, `${d.name}: ${reason}`); }
-    else { await activity(s.ownerId, d, `${s.kind}_ended`, `${secs}s, ended by ${by}`); if (by === 'device') await notify(s.ownerId, d, `${s.kind}_ended`, `${label} stopped on ${d.name}`, 'The person using the phone stopped it.'); }
+    else { await activity(s.ownerId, d, `${s.kind}_ended`, `${secs}s, ended by ${by}`); }
     changed(s.ownerId, s.deviceId);
   }
 
   async function start(ws, m) {
     const fail = (code, message) => say(ws, { t: 'session.error', deviceId: m.deviceId, code, message });
-    if (!isUuid(m.deviceId) || !['camera', 'microphone'].includes(m.kind)) return fail('bad_request', 'Unknown request.');
+    if (!isUuid(m.deviceId) || !['camera', 'microphone', 'screen'].includes(m.kind)) return fail('bad_request', 'Unknown request.');
     const d = await devRow(m.deviceId);
     if (!d || d.owner_id !== ws.p.sub) return fail('not_found', 'This device is not linked to your account.');
     const dw = devices.get(d.id); if (!dw) return fail('offline', `${d.name} is offline.`);
     const perms = Object.fromEntries((await db.q('select name,granted and allowed ok from device_permissions where device_id=$1', [d.id])).map((r) => [r.name, r.ok]));
-    if (!perms[m.kind]) return fail('not_allowed', `${m.kind === 'camera' ? 'Camera' : 'Microphone'} access is off on ${d.name}. It can be turned on only on that phone.`);
+    if (m.kind !== 'screen' && !perms[m.kind]) return fail('not_allowed', `${m.kind === 'camera' ? 'Camera' : 'Microphone'} access is off on ${d.name}. It can be turned on only on that phone.`);
     if (d.service !== 'ready') {
       say(dw, { t: 'monitor.wanted', kind: m.kind });
       return fail('needs_tap', `Android needs one tap on ${d.name} first. A notification was sent to it: open it, then try again.`);
@@ -115,12 +116,18 @@ export function makeHub({ db, cfg, log }) {
       }
       case 'permissions': return savePermissions(id, m.items);
       case 'locations': return saveLocations(id, m.items, ws);
+      case 'app_usage': {
+        if (!Array.isArray(m.items)) return;
+        const items = m.items.slice(0, 200).filter((x) => x && typeof x.package === 'string').map((x) => ({ package: String(x.package).slice(0, 120), label: String(x.label || '').slice(0, 80), seconds: num(x.seconds, 0, 86400) || 0 }));
+        await db.q("insert into app_usage(device_id,day,items,at) values($1,current_date,$2::jsonb,now()) on conflict(device_id) do update set day=current_date,items=$2::jsonb,at=now()", [id, JSON.stringify(items)]);
+        return;
+      }
       case 'session.live': {
         const s = mine(ws, m.sessionId); if (!s || s.state !== 'requested') return;
         s.state = 'live'; clearTimeout(s.timer); await db.q("update monitoring_sessions set state='live',live_at=now() where id=$1", [s.id]);
         toUser(s.ownerId, { t: 'session.live', ...pub(s) });
-        const d = await devRow(id); const label = s.kind === 'camera' ? 'Camera' : 'Microphone';
-        await activity(s.ownerId, d, `${s.kind}_started`); await notify(s.ownerId, d, `${s.kind}_started`, `${label} is live on ${d.name}`, 'The phone shows a notice while it is on.');
+        const d = await devRow(id);
+        await activity(s.ownerId, d, `${s.kind}_started`);
         return changed(s.ownerId, id);
       }
       case 'session.info': { const s = mine(ws, m.sessionId); return s && toUser(s.ownerId, { t: 'session.info', sessionId: s.id, facing: str(m.facing, 10), quality: str(m.quality, 10), message: str(m.message, 200) }); }
@@ -161,6 +168,15 @@ export function makeHub({ db, cfg, log }) {
     if (last) {
       await db.q('update device_status set lat=$2,lng=$3,accuracy=$4,location_at=to_timestamp($5/1000.0),last_seen=now(),last_sync=now() where device_id=$1 and (location_at is null or location_at < to_timestamp($5/1000.0))', [id, last.lat, last.lng, last.acc, last.at]);
       if (!d.location_at || last.at - d.location_at.getTime() > 30 * 60e3) await activity(d.owner_id, d, 'location', `${last.lat.toFixed(5)}, ${last.lng.toFixed(5)}`);
+      const fences = await db.q('select g.id,g.name,g.lat,g.lng,g.radius_m,g.on_enter,g.on_leave,gs.inside from geofences g left join geofence_state gs on gs.fence_id=g.id where g.device_id=$1', [id]);
+      for (const f of fences) {
+        const inside = haversine(last.lat, last.lng, f.lat, f.lng) <= f.radius_m;
+        if (f.inside === inside) continue;
+        await db.q('insert into geofence_state(fence_id,device_id,inside) values($1,$2,$3) on conflict(fence_id) do update set inside=$3,updated_at=now()', [f.id, id, inside]);
+        if (f.inside === null) continue;
+        if (inside && f.on_enter) { await activity(d.owner_id, d, 'geofence_enter', f.name); await notify(d.owner_id, d, 'geofence_enter', `${d.name} reached ${f.name}`); }
+        if (!inside && f.on_leave) { await activity(d.owner_id, d, 'geofence_leave', f.name); await notify(d.owner_id, d, 'geofence_leave', `${d.name} left ${f.name}`); }
+      }
       changed(d.owner_id, id);
     }
     if (ws) say(ws, { t: 'locations.saved', upTo: items.reduce((a, i) => Math.max(a, Number(i?.at) || 0), 0) });
@@ -175,7 +191,7 @@ export function makeHub({ db, cfg, log }) {
     await db.q('update device_status set online=true,last_seen=now() where device_id=$1', [id]);
     say(ws, settingsOf(d));
     for (const s of live.values()) if (s.deviceId === id) { clearTimeout(s.drop); say(ws, { t: 'session.restart', sessionId: s.id }); }
-    if (!d.online) { await activity(d.owner_id, d, 'online'); await notify(d.owner_id, d, 'online', `${d.name} is online`); }
+    if (!d.online) { await activity(d.owner_id, d, 'online'); }
     changed(d.owner_id, id);
   }
   function deviceOff(ws) {
@@ -184,7 +200,7 @@ export function makeHub({ db, cfg, log }) {
     offTimers.set(id, setTimeout(async () => {
       offTimers.delete(id); const d = await devRow(id); if (!d || devices.has(id)) return;
       await db.q("update device_status set online=false,service='off' where device_id=$1", [id]);
-      await activity(d.owner_id, d, 'offline'); await notify(d.owner_id, d, 'offline', `${d.name} is offline`); changed(d.owner_id, id);
+      await activity(d.owner_id, d, 'offline'); changed(d.owner_id, id);
     }, cfg.offlineGraceMs));
   }
   const armDrop = (s, why) => { clearTimeout(s.drop); s.drop = setTimeout(() => end(s, 'server', why).catch(log), cfg.dropMs); };

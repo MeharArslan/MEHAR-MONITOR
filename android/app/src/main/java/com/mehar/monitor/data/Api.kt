@@ -1,6 +1,7 @@
 package com.mehar.monitor.data
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -53,6 +54,10 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
 @Serializable data class NoticePage(val unread: Int = 0, val items: List<Notice> = emptyList())
 @Serializable data class Place(val lat: Double, val lng: Double, val accuracy: Float? = null, val at: String)
 @Serializable data class Charge(val level: Int, val charging: Boolean, val temp: Float? = null, val at: String)
+@Serializable data class Geofence(val id: String, val name: String, val lat: Double, val lng: Double, val radiusM: Int, val onEnter: Boolean = true, val onLeave: Boolean = true)
+@Serializable data class GeofenceBody(val name: String, val lat: Double, val lng: Double, val radiusM: Int)
+@Serializable data class UsageItem(@SerialName("package") val pkg: String = "", val label: String = "", val seconds: Long = 0)
+@Serializable data class Usage(val items: List<UsageItem> = emptyList(), val at: String? = null)
 @Serializable data class DeviceLoginReply(val access: String, val refresh: String, val deviceId: String, val parentName: String)
 @Serializable data class LoginRow(val id: String, val since: String, val lastUsed: String, val label: String = "", val current: Boolean = false)
 @Serializable data class SecurityRow(val type: String, val ip: String? = null, val detail: String = "", val at: String)
@@ -95,9 +100,14 @@ interface Api {
     @GET("v1/devices/{id}/locations") suspend fun places(@Path("id") id: String, @Query("limit") limit: Int = 300): List<Place>
     @GET("v1/devices/{id}/battery") suspend fun batteryHistory(@Path("id") id: String): List<Charge>
     @DELETE("v1/devices/{id}/history") suspend fun deleteHistory(@Path("id") id: String): Ok
+    @GET("v1/devices/{id}/geofences") suspend fun geofences(@Path("id") id: String): List<Geofence>
+    @POST("v1/devices/{id}/geofences") suspend fun addGeofence(@Path("id") id: String, @Body b: GeofenceBody): IdReply
+    @DELETE("v1/geofences/{id}") suspend fun deleteGeofence(@Path("id") id: String): Ok
+    @GET("v1/devices/{id}/usage") suspend fun usage(@Path("id") id: String): Usage
     @GET("v1/activity") suspend fun activity(@Query("deviceId") deviceId: String?, @Query("type") type: String?, @Query("from") from: String?, @Query("to") to: String?, @Query("before") before: Long?): List<Happening>
     @GET("v1/notifications") suspend fun notices(@Query("after") after: Long? = null): NoticePage
     @POST("v1/notifications/read") suspend fun markRead(): Ok
+    @DELETE("v1/activity") suspend fun clearActivity(): Ok
     @GET("v1/sessions") suspend fun sessions(@Query("deviceId") deviceId: String?, @Query("kind") kind: String?): List<PastSession>
     @POST("v1/media") suspend fun addMedia(@Body b: MediaBody): IdReply
     @GET("v1/device/self") suspend fun self(): SelfInfo

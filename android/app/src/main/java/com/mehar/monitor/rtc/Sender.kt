@@ -17,8 +17,10 @@ import org.webrtc.PeerConnection
 import org.webrtc.RtpParameters
 import org.webrtc.RtpSender
 import org.webrtc.SurfaceTextureHelper
+import org.webrtc.VideoCapturer
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
+import org.webrtc.ScreenCapturerAndroid
 
 enum class Quality(val w: Int, val h: Int, val fps: Int, val bps: Int) {
     LOW(640, 480, 15, 400_000), MEDIUM(1280, 720, 20, 1_100_000), HIGH(1920, 1080, 24, 2_600_000);
@@ -26,7 +28,7 @@ enum class Quality(val w: Int, val h: Int, val fps: Int, val bps: Int) {
 }
 
 /** Sends this phone's camera and/or microphone straight to the parent. A microphone session never touches the camera. All calls run on the main thread. */
-class Sender(private val c: Context, private val rtc: Rtc, val kind: String, private var facing: String, quality: String, private val withAudio: Boolean, ice: JsonElement?, private val events: Events) {
+class Sender(private val c: Context, private val rtc: Rtc, val kind: String, private var facing: String, quality: String, private val withAudio: Boolean, ice: JsonElement?, private val events: Events, private val screenData: android.content.Intent? = null) {
     interface Events { fun signal(data: JsonObject); fun live(); fun info(facing: String, quality: String, message: String); fun failed(reason: String) }
 
     private class Cam(var name: String, val capturer: CameraVideoCapturer, val helper: SurfaceTextureHelper, val source: VideoSource, val track: VideoTrack, val out: RtpSender)
@@ -34,6 +36,7 @@ class Sender(private val c: Context, private val rtc: Rtc, val kind: String, pri
     private val ui = Handler(Looper.getMainLooper()); private var closed = false; private var wasLive = false
     private var quality = Quality.of(quality); private val cams = ArrayList<Cam>()
     private var mic: AudioTrack? = null; private var micSource: AudioSource? = null
+    private var screen: VideoCapturer? = null; private var screenHelper: SurfaceTextureHelper? = null; private var screenSource: VideoSource? = null; private var screenOut: RtpSender? = null
     private val cameras = Camera2Enumerator(c)
     private val shake = Handshake({ d -> ui.post { if (!closed) events.signal(d) } }, { r -> ui.post { if (!closed) events.failed(r) } })
     private val retry = Runnable { restart() }
@@ -58,10 +61,25 @@ class Sender(private val c: Context, private val rtc: Rtc, val kind: String, pri
                     val name = find(facing) ?: cameras.deviceNames.firstOrNull() ?: return events.failed("No camera was found."); open(name, pc)
                 }
             }
+            if (kind == "screen") openScreen(pc)
             shake.offer(false); applyBitrate(); tell("")
         } catch (e: Exception) { events.failed("The ${if (kind == "camera") "camera" else "microphone"} could not be opened.") }
     }
 
+    private fun openScreen(pc: PeerConnection) {
+        val data = screenData ?: return events.failed("Screen sharing was not allowed on the phone.")
+        val dm = c.resources.displayMetrics
+        val cap = 1280.0; val scale = minOf(1.0, cap / maxOf(dm.widthPixels, dm.heightPixels).toDouble())
+        val sw = ((dm.widthPixels * scale).toInt() / 2) * 2; val sh = ((dm.heightPixels * scale).toInt() / 2) * 2
+        val capturer = ScreenCapturerAndroid(data, object : android.media.projection.MediaProjection.Callback() {
+            override fun onStop() { ui.post { if (!closed) events.failed("Screen sharing was stopped on the phone.") } }
+        })
+        val helper = SurfaceTextureHelper.create("screen", rtc.egl.eglBaseContext); val source = rtc.factory.createVideoSource(true)
+        capturer.initialize(helper, c, source.capturerObserver); capturer.startCapture(sw, sh, 15)
+        val track = rtc.factory.createVideoTrack("screen", source); val out = pc.addTrack(track, listOf("live-screen"))
+        screen = capturer; screenHelper = helper; screenSource = source; screenOut = out
+        out.parameters?.let { pr -> if (pr.encodings.isNotEmpty()) { pr.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION; pr.encodings.forEach { it.maxBitrateBps = 2_500_000; it.maxFramerate = 15 }; out.parameters = pr } }
+    }
     private fun find(f: String) = cameras.deviceNames.firstOrNull { if (f == "front") cameras.isFrontFacing(it) else cameras.isBackFacing(it) }
     private fun bothCameras(): List<String>? {
         if (Build.VERSION.SDK_INT < 30) return null; val back = find("back") ?: return null; val front = find("front") ?: return null
@@ -118,6 +136,8 @@ class Sender(private val c: Context, private val rtc: Rtc, val kind: String, pri
         if (closed) return; closed = true; ui.removeCallbacksAndMessages(null)
         cams.forEach { try { it.capturer.stopCapture() } catch (_: InterruptedException) {} }
         pc?.dispose()
+        try { screen?.stopCapture() } catch (_: InterruptedException) {}
+        screen?.dispose(); screenHelper?.dispose(); screenSource?.dispose(); screen = null
         cams.forEach { it.capturer.dispose(); it.helper.dispose(); it.source.dispose() }; cams.clear(); micSource?.dispose(); mic = null
     }
 }

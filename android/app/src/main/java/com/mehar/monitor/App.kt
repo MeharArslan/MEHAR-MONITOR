@@ -38,7 +38,7 @@ class App : Application() {
         net = Net(store) { scope.launch { signedOut() } }
         live = Live(this, net, store, scope); repo = ParentRepo(this)
         org.osmdroid.config.Configuration.getInstance().apply { userAgentValue = packageName; osmdroidBasePath = filesDir.resolve("osm"); osmdroidTileCache = cacheDir.resolve("tiles") }
-        scope.launch { store.role.collect { if (it == Role.PARENT) AlertWorker.start(this@App) else AlertWorker.stop(this@App) } }
+        scope.launch { store.role.collect { if (it == Role.PARENT) AlertWorker.start(this@App) else AlertWorker.stop(this@App); if (it == Role.DEVICE) com.mehar.monitor.monitor.KeepAliveWorker.start(this@App) else com.mehar.monitor.monitor.KeepAliveWorker.stop(this@App) } }
         // The parent's connection lives only while the app is on screen.
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) { if (store.role.value == Role.PARENT) repo.open() }

@@ -63,13 +63,13 @@ private fun iconOf(t: String) = when { t.startsWith("camera") -> Icons.Rounded.V
 
 @Composable fun ActivityScreen(devices: List<Device>) {
     val app = LocalContext.current.app; val scope = rememberCoroutineScope(); var kind by rememberSaveable { mutableIntStateOf(0) }; var device by rememberSaveable { mutableStateOf<String?>(null) }; var day by rememberSaveable { mutableStateOf<Long?>(null) }
-    var list by remember { mutableStateOf<List<Happening>?>(null) }; var error by remember { mutableStateOf<String?>(null) }; var more by remember { mutableStateOf(false) }; var pickDay by remember { mutableStateOf(false) }; var pickDevice by remember { mutableStateOf(false) }; val recent by app.repo.recent.collectAsStateWithLifecycle()
+    var list by remember { mutableStateOf<List<Happening>?>(null) }; var error by remember { mutableStateOf<String?>(null) }; var more by remember { mutableStateOf(false) }; var pickDay by remember { mutableStateOf(false) }; var pickDevice by remember { mutableStateOf(false) }; var clear by remember { mutableStateOf(false) }; val recent by app.repo.recent.collectAsStateWithLifecycle()
     suspend fun load(before: Long?) {
         val start = day?.let { Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }; val zone = ZoneId.systemDefault(); fun at(d: LocalDate) = d.atStartOfDay(zone).toInstant().toString()
         attempt { app.net.api.activity(device, kinds[kind].second, start?.let(::at), start?.plusDays(1)?.let(::at), before) }.onSuccess { list = if (before == null) it else list.orEmpty() + it; more = it.size == 50; error = null }.onFailure { error = it.message }
     }
     LaunchedEffect(kind, device, day, recent.firstOrNull()?.id) { load(null) }
-    ListPage("Activity") {
+    ListPage("Activity", actions = { if (list?.isNotEmpty() == true) TextButton({ clear = true }) { Icon(Icons.Rounded.DeleteSweep, null); Spacer(Modifier.width(4.dp)); Text("Clear") } }) {
         item("f") { Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box { FilterChip(device != null, { pickDevice = true }, { Text(devices.firstOrNull { it.id == device }?.name ?: "All phones") }, leadingIcon = { Icon(Icons.Rounded.PhoneAndroid, null, Modifier.size(18.dp)) }); DropdownMenu(pickDevice, { pickDevice = false }) { DropdownMenuItem({ Text("All phones") }, { device = null; pickDevice = false }); devices.forEach { d -> DropdownMenuItem({ Text(d.name) }, { device = d.id; pickDevice = false }) } } }
             FilterChip(day != null, { if (day != null) day = null else pickDay = true }, { Text(day?.let { Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString() } ?: "Any day") }, leadingIcon = { Icon(if (day != null) Icons.Rounded.Close else Icons.Rounded.CalendarMonth, null, Modifier.size(18.dp)) })
@@ -81,6 +81,7 @@ private fun iconOf(t: String) = when { t.startsWith("camera") -> Icons.Rounded.V
         if (more && l != null) item("m") { OutlinedButton({ scope.launch { load(l.lastOrNull()?.id) } }, Modifier.fillMaxWidth()) { Text("Load more") } }
     }
     if (pickDay) { val st = rememberDatePickerState(); DatePickerDialog({ pickDay = false }, { TextButton({ day = st.selectedDateMillis; pickDay = false }) { Text("Show") } }) { DatePicker(st) } }
+    if (clear) Ask("Clear the activity log?", "Every entry is removed from the server. Alerts, saved places and battery history are kept. This cannot be undone.", "Clear", true, { clear = false }) { scope.launch { attempt { app.net.api.clearActivity() }.onSuccess { list = emptyList(); app.repo.refresh() } } }
 }
 
 @Composable fun AlertsScreen() {
@@ -180,4 +181,44 @@ private fun every(s: Int) = when { s < 60 -> "Every $s seconds"; s == 60 -> "Eve
     old?.let { o -> AskText("Change password", "New password", "Save", type = KeyboardType.Password, text = "At least 8 characters.", onNo = { old = null }) { n -> scope.launch { if (n.length < 8) snack.showSnackbar("The new password needs at least 8 characters.") else attempt { app.net.api.changePassword(ChangePasswordBody(o, n)) }.onSuccess { tick++; snack.showSnackbar("Password changed.") }.onFailure { snack.showSnackbar(it.message ?: "It did not work.") } } } }
     if (newCode) AskText("New recovery code", "Password", "Create", type = KeyboardType.Password, onNo = { newCode = false }) { p -> scope.launch { attempt { app.net.api.newRecoveryCode(PasswordBody(p)) }.onSuccess { code = it.recoveryCode }.onFailure { snack.showSnackbar(it.message ?: "It did not work.") } } }
     code?.let { RecoveryCode(it) { code = null } }
+}
+
+private fun dur(sec: Long) = when { sec >= 3600 -> "${sec / 3600}h ${(sec % 3600) / 60}m"; sec >= 60 -> "${sec / 60}m"; else -> "${sec}s" }
+
+@Composable fun UsageScreen(d: Device, back: () -> Unit) {
+    val app = LocalContext.current.app; val scope = rememberCoroutineScope(); val snack = remember { SnackbarHostState() }; var usage by remember { mutableStateOf<Usage?>(null) }; var error by remember { mutableStateOf<String?>(null) }; val bar = MaterialTheme.colorScheme.primary
+    LaunchedEffect(d.id) { attempt { app.net.api.usage(d.id) }.onSuccess { usage = it }.onFailure { error = it.message } }
+    ListPage("Screen time on ${d.name}", back, snack) {
+        val u = usage
+        if (u == null) { if (error == null) item { Loading() } else item { ErrorNote(error!!) { scope.launch { attempt { app.net.api.usage(d.id) }.onSuccess { usage = it } } } } }
+        else if (u.items.isEmpty()) item { Empty(Icons.Rounded.Apps, "No screen-time data yet", "Turn on \"App usage\" on ${d.name}. Android asks for a one-time usage-access permission there, and the apps used today appear here.") }
+        else {
+            item { Text("Today, so far" + (u.at?.let { "  ·  updated ${ago(it, now(30_000))}" } ?: ""), Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            val top = u.items.sortedByDescending { it.seconds }; val max = (top.firstOrNull()?.seconds ?: 1).coerceAtLeast(1)
+            item { Panel { top.take(30).forEach { a ->
+                Column(Modifier.padding(vertical = 6.dp)) {
+                    Row { Text(a.label.ifBlank { a.pkg }, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium); Text(dur(a.seconds), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    Spacer(Modifier.height(4.dp)); LinearProgressIndicator({ a.seconds.toFloat() / max }, Modifier.fillMaxWidth().height(6.dp).clip(CircleShape), color = bar, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest, drawStopIndicator = {})
+                }
+            } } }
+        }
+    }
+}
+
+@Composable fun GeofenceScreen(d: Device, back: () -> Unit) {
+    val app = LocalContext.current.app; val scope = rememberCoroutineScope(); val snack = remember { SnackbarHostState() }; var zones by remember { mutableStateOf<List<Geofence>>(emptyList()) }; var add by remember { mutableStateOf(false) }; var remove by remember { mutableStateOf<Geofence?>(null) }
+    suspend fun load() { attempt { app.net.api.geofences(d.id) }.onSuccess { zones = it } }
+    LaunchedEffect(d.id) { load() }
+    ListPage("Places for ${d.name}", back, snack) {
+        item { Panel { Text("Get an alert when ${d.name} arrives at or leaves a place. The phone must have location sharing on.", color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+        item { BigButton("Add this phone's current location", enabled = d.lat != null) { if (d.lat == null) scope.launch { snack.showSnackbar("No location yet for ${d.name}.") } else add = true } }
+        if (zones.isNotEmpty()) { item { Heading("Places") }; items(zones, { it.id }) { g -> Panel { Line(Icons.Rounded.MyLocation, g.name, "Within ${if (g.radiusM >= 1000) "%.1f km".format(g.radiusM / 1000.0) else "${g.radiusM} m"}") { IconButton({ remove = g }) { Icon(Icons.Rounded.DeleteOutline, "Delete") } } } } }
+    }
+    if (add && d.lat != null && d.lng != null) {
+        var name by remember { mutableStateOf("") }; var radius by remember { mutableIntStateOf(300) }
+        AlertDialog({ add = false }, confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { add = false; scope.launch { attempt { app.net.api.addGeofence(d.id, GeofenceBody(name.trim(), d.lat, d.lng, radius)) }.onSuccess { load() }.onFailure { snack.showSnackbar(it.message ?: "It did not work.") } } }) { Text("Add") } },
+            dismissButton = { TextButton({ add = false }) { Text("Cancel") } }, title = { Text("New place") },
+            text = { Column { OutlinedTextField(name, { name = it.take(60) }, label = { Text("Name, e.g. Home or School") }, singleLine = true, modifier = Modifier.fillMaxWidth()); Spacer(Modifier.height(12.dp)); Text("Radius", style = MaterialTheme.typography.labelLarge); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf(150, 300, 500, 1000, 2000).forEach { r -> FilterChip(radius == r, { radius = r }, { Text(if (r >= 1000) "${r / 1000}km" else "${r}m") }) } } } })
+    }
+    remove?.let { g -> Ask("Delete \"${g.name}\"?", "You will no longer get alerts for this place.", "Delete", true, { remove = null }) { scope.launch { attempt { app.net.api.deleteGeofence(g.id) }.onSuccess { load() }.onFailure { snack.showSnackbar(it.message ?: "It did not work.") } } } }
 }

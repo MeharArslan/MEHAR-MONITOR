@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import Fastify from 'fastify';
 import jwt from '@fastify/jwt';
 import rateLimit from '@fastify/rate-limit';
@@ -54,6 +55,8 @@ export async function buildApp({ db, cfg }) {
   const me = (id) => db.one('select id,name,email,retention_days "retentionDays",created_at "createdAt" from users where id=$1', [id]);
   const owned = async (id, uid) => { const d = await db.one(`${DEVICE} where d.id=$1 and d.owner_id=$2`, [id, uid]); if (!d) throw err(404, 'not_found', 'Device not found.'); return d; };
 
+  const DASH = (() => { try { return readFileSync(new URL('../web/index.html', import.meta.url), 'utf8'); } catch { return '<h1>Mehar Monitor</h1>'; } })();
+  for (const path of ['/', '/app']) app.get(path, { config: { rateLimit: false } }, (req, reply) => reply.type('text/html').send(DASH));
   app.get('/health', { config: { rateLimit: false } }, async () => { await db.q('select 1'); return { ok: true, app: 'mehar-monitor', version: '1.0.0' }; });
 
   // ---- account
@@ -160,6 +163,7 @@ export async function buildApp({ db, cfg }) {
   // ---- lists
   const page = { before: { type: 'integer', minimum: 1 }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 50 } };
   app.get('/v1/activity', { ...user, schema: { querystring: { type: 'object', properties: { ...page, deviceId: uuid, type: T(200), from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' } } } } }, async (req) => { const x = req.query; return db.q('select id,device_id "deviceId",device_name "deviceName",type,detail,at from activity_logs where owner_id=$1 and ($2::bigint is null or id<$2) and ($3::uuid is null or device_id=$3) and ($4::text[] is null or type=any($4)) and ($5::timestamptz is null or at>=$5) and ($6::timestamptz is null or at<$6) order by id desc limit $7', [req.p.sub, x.before ?? null, x.deviceId ?? null, x.type ? x.type.split(',') : null, x.from ?? null, x.to ?? null, x.limit]); });
+  app.delete('/v1/activity', user, async (req) => { await db.q('delete from activity_logs where owner_id=$1', [req.p.sub]); return { ok: true }; });
   app.get('/v1/notifications', { ...user, schema: { querystring: { type: 'object', properties: { ...page, after: { type: 'integer', minimum: 0 } } } } }, async (req) => ({ unread: (await db.one('select count(*) n from notifications where owner_id=$1 and read_at is null', [req.p.sub])).n, items: await db.q('select id,device_id "deviceId",type,title,body,read_at "readAt",at from notifications where owner_id=$1 and ($2::bigint is null or id<$2) and ($3::bigint is null or id>$3) order by id desc limit $4', [req.p.sub, req.query.before ?? null, req.query.after ?? null, req.query.limit]) }));
   app.post('/v1/notifications/read', user, async (req) => { await db.q('update notifications set read_at=now() where owner_id=$1 and read_at is null', [req.p.sub]); return { ok: true }; });
   app.get('/v1/sessions', { ...user, schema: { querystring: { type: 'object', properties: { deviceId: uuid, kind: { enum: ['camera', 'microphone'] } } } } }, async (req) => db.q('select s.id,s.device_id "deviceId",d.name "deviceName",s.kind,s.state,s.requested_at "requestedAt",s.live_at "liveAt",s.ended_at "endedAt",s.ended_by "endedBy",s.reason from monitoring_sessions s join devices d on d.id=s.device_id where s.owner_id=$1 and ($2::uuid is null or s.device_id=$2) and ($3::text is null or s.kind=$3) order by s.requested_at desc limit 100', [req.p.sub, req.query.deviceId ?? null, req.query.kind ?? null]));
@@ -170,6 +174,17 @@ export async function buildApp({ db, cfg }) {
     await hub.activity(req.p.sub, d, b.kind === 'image' ? 'image_captured' : 'recording_saved', b.fileName); return r;
   });
   app.delete('/v1/media/:id', { ...user, schema: idParam }, async (req) => { await db.q('delete from media_records where id=$1 and owner_id=$2', [req.params.id, req.p.sub]); return { ok: true }; });
+
+  // ---- geofences (a place + radius; alert on enter/leave)
+  app.get('/v1/devices/:id/geofences', { ...user, schema: idParam }, async (req) => { await owned(req.params.id, req.p.sub); return db.q('select id,name,lat,lng,radius_m "radiusM",on_enter "onEnter",on_leave "onLeave" from geofences where device_id=$1 order by created_at', [req.params.id]); });
+  app.post('/v1/devices/:id/geofences', { ...user, schema: { ...idParam, ...body({ name: T(60), lat: { type: 'number', minimum: -90, maximum: 90 }, lng: { type: 'number', minimum: -180, maximum: 180 }, radiusM: { type: 'integer', minimum: 50, maximum: 20000 }, onEnter: { type: 'boolean' }, onLeave: { type: 'boolean' } }, ['name', 'lat', 'lng', 'radiusM']) } }, async (req) => {
+    const d = await owned(req.params.id, req.p.sub); const b = req.body;
+    const g = await db.one('insert into geofences(owner_id,device_id,name,lat,lng,radius_m,on_enter,on_leave) values($1,$2,$3,$4,$5,$6,$7,$8) returning id', [req.p.sub, d.id, b.name.trim(), b.lat, b.lng, b.radiusM, b.onEnter ?? true, b.onLeave ?? true]);
+    return g;
+  });
+  app.delete('/v1/geofences/:id', { ...user, schema: idParam }, async (req) => { const r = await db.q('delete from geofences g using devices d where g.id=$1 and g.device_id=d.id and d.owner_id=$2 returning g.id', [req.params.id, req.p.sub]); if (!r.length) throw err(404, 'not_found', 'Not found.'); return { ok: true }; });
+  // ---- app usage / screen time (latest snapshot the phone reported)
+  app.get('/v1/devices/:id/usage', { ...user, schema: idParam }, async (req) => { const d = await owned(req.params.id, req.p.sub); return (await db.one('select day,items,at from app_usage where device_id=$1', [d.id])) ?? { items: [] }; });
 
   // ---- the monitored phone itself
   app.get('/v1/device/self', device, async (req) => {
@@ -182,6 +197,14 @@ export async function buildApp({ db, cfg }) {
 
   app.get('/v1/ws', { websocket: true, preHandler: async (req) => { req.p = await principal(req); } }, (ws, req) => hub.attach(ws, req.p));
 
+  app.decorate('dailySummary', async () => {
+    for (const o of await db.q('select distinct owner_id from devices')) {
+      const rows = await db.q("select type,count(*)::int n from activity_logs where owner_id=$1 and at>now()-interval '24 hours' and type in ('camera_started','microphone_started','screen_started','geofence_enter','geofence_leave','low_battery','offline') group by type", [o.owner_id]);
+      if (!rows.length) continue;
+      const nice = { camera_started: 'camera checks', microphone_started: 'mic checks', screen_started: 'screen checks', geofence_enter: 'arrivals', geofence_leave: 'departures', low_battery: 'low-battery alerts', offline: 'times offline' };
+      await hub.notify(o.owner_id, null, 'daily_summary', 'Daily summary', rows.map((r) => `${r.n} ${nice[r.type] || r.type}`).join(', '));
+    }
+  });
   app.decorate('cleanup', async () => {
     for (const [t, own] of [['location_history', 0], ['battery_history', 0], ['activity_logs', 1], ['notifications', 1], ['media_records', 1]])
       await db.q(own ? `delete from ${t} x using users u where u.id=x.owner_id and x.at<now()-make_interval(days=>u.retention_days)` : `delete from ${t} x using devices d, users u where d.id=x.device_id and u.id=d.owner_id and x.at<now()-make_interval(days=>u.retention_days)`);

@@ -18,6 +18,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.mehar.monitor.monitor.MonitorService
+import com.mehar.monitor.monitor.hasUsageAccess
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -125,11 +126,10 @@ private fun Context.openSettings() = startActivity(Intent(Settings.ACTION_APPLIC
                 if (f.key == "location" && allowed && granted && Build.VERSION.SDK_INT >= 29 && !remember(tick) { c.has(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }) TextButton({ ask.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) }) { Text("Also after a restart: choose \"Allow all the time\"") }
             }
         }
-        if (on && !quiet) item("batt") { Panel(onClick = { try { c.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", c.packageName, null))) } catch (_: Exception) { c.openSettings() } }) { Line(Icons.Rounded.BatterySaver, "Keep the link running", "Android may pause the app to save battery. Tap to allow it to stay connected.", signals.warn) } }
-        self?.history?.takeIf { it.isNotEmpty() }?.let { list ->
-            item("h2") { Heading("When it was used") }
-            item("hist") { Panel { list.take(15).forEach { s -> Line(if (s.kind == "camera") Icons.Rounded.Videocam else Icons.Rounded.Mic, if (s.kind == "camera") "Camera" else "Microphone", stamp(s.requestedAt), MaterialTheme.colorScheme.outline) { Text(if (s.state == "failed") "Did not start" else clock(s.seconds * 1000), style = MaterialTheme.typography.bodyMedium) } } } }
+        item("usage") { val usage = remember(tick) { hasUsageAccess(c) }
+            Panel { Line(Icons.Rounded.Apps, "App usage (screen time)", "Optional. Lets ${app.store.name} see which apps were used. Android asks for a one-time \"usage access\" permission.", if (usage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline) { if (usage) Text("On", color = signals.good) else TextButton({ try { c.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) } catch (_: Exception) { c.openSettings() } }) { Text("Turn on") } } }
         }
+        if (on && !quiet) item("batt") { Panel(onClick = { try { c.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", c.packageName, null))) } catch (_: Exception) { c.openSettings() } }) { Line(Icons.Rounded.BatterySaver, "Keep the link running", "Android may pause the app to save battery. Tap to allow it to stay connected.", signals.warn) } }
         item("unlink") { Spacer(Modifier.height(8.dp)); OutlinedButton({ unlink = true }, Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Remove the link") } }
     }
     asking?.let { f -> Ask("Allow ${f.title.lowercase()}?", "${f.why} Android will ask you next.", "Continue", onNo = { asking = null }) { ask.launch(f.permissions) } }
