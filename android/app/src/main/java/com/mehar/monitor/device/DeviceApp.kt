@@ -121,15 +121,8 @@ private fun Context.openSettings() = startActivity(Intent(Settings.ACTION_APPLIC
             Text("Allow camera, microphone and location once. After that ${app.store.name} can open them without asking again. You see a notification and Android's green dot each time, and you can stop it."); Spacer(Modifier.height(14.dp))
             BigButton("Allow all and turn on") { setup.launch((features.flatMap { it.permissions.toList() } + if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()).toTypedArray()) }
         } }
-        state.session?.let { kind -> item("live") {
-            Panel(color = signals.live) {
-                Row(verticalAlignment = Alignment.CenterVertically) { Icon(if (kind == "camera") Icons.Rounded.Videocam else Icons.Rounded.Mic, null, tint = Color.White); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(if (kind == "camera") "Your camera is live" else "Your microphone is live", color = Color.White, style = MaterialTheme.typography.titleLarge); Text("${app.store.name}  ·  ${clock(now() - state.since)}", color = Color.White) } }
-                Spacer(Modifier.height(12.dp)); Button({ MonitorService.stopSession(c) }, Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(Color.White, Color(0xFF8E1B1B))) { Text("Stop now") }
-            }
-        } }
         item("main") { Panel {
             Line(Icons.Rounded.Shield, if (on) "Monitoring is on" else "Monitoring is off", "Linked to ${app.store.name}${self?.parentEmail?.let { "\n$it" } ?: ""}", if (on) signals.good else MaterialTheme.colorScheme.outline) { Switch(on, { setOn(it) }) }
-            if (on) { Spacer(Modifier.height(12.dp)); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { if (connected) Pill("Connected", signals.good) else Pill("No connection", signals.warn); if (state.running && !state.ready) Pill("Needs a tap", signals.warn) } }
         } }
         item("h1") { Heading("What your parent can use") }
         items(features, { it.key }) { f ->

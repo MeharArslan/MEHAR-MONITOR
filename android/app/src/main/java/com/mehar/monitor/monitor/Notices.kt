@@ -16,37 +16,32 @@ import com.mehar.monitor.MainActivity
 import com.mehar.monitor.R
 import com.mehar.monitor.data.Notice
 
-/** Every notification the app shows, on both roles. */
+/**
+ * On the monitored phone, the only notice is Android's mandatory foreground-service notification (link).
+ * The live sign is Android's own green dot. There is no custom live/session notification.
+ * alert() is used by the PARENT app for its own device alerts, not on the monitored phone.
+ */
 class Notices(private val c: Context) {
     private val nm = c.getSystemService(NotificationManager::class.java)
 
     init {
         nm.createNotificationChannels(listOf(
-            NotificationChannel(LINK, "Monitoring is on", NotificationManager.IMPORTANCE_LOW).apply { description = "Always visible while this phone is linked and monitoring is on." },
-            NotificationChannel(LIVE, "Camera or microphone is live", NotificationManager.IMPORTANCE_HIGH).apply { description = "Shown the moment a parent opens the camera or microphone." },
+            NotificationChannel(LINK, "Monitoring service", NotificationManager.IMPORTANCE_LOW).apply { description = "Android requires this notice while the monitoring service runs." },
             NotificationChannel(SESSIONS, "Sessions", NotificationManager.IMPORTANCE_DEFAULT), NotificationChannel(PRESENCE, "Online and offline", NotificationManager.IMPORTANCE_LOW),
             NotificationChannel(BATTERY, "Battery", NotificationManager.IMPORTANCE_DEFAULT), NotificationChannel(SECURITY, "Linking and security", NotificationManager.IMPORTANCE_HIGH),
         ))
     }
 
     private fun open(tab: String? = null): PendingIntent = PendingIntent.getActivity(c, tab.hashCode(), Intent(c, MainActivity::class.java).putExtra("tab", tab).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    private fun action(what: String): PendingIntent = PendingIntent.getService(c, what.hashCode(), Intent(c, MonitorService::class.java).setAction(what), PendingIntent.FLAG_IMMUTABLE)
     private fun base(channel: String) = NotificationCompat.Builder(c, channel).setSmallIcon(R.drawable.ic_notice).setColor(0xFF0B7F62.toInt())
 
+    /** The mandatory foreground-service notification. Same text whether or not a session is live, so it adds no live indicator of its own. */
     fun link(ready: Boolean, connected: Boolean): Notification = base(LINK).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open())
-        .setContentTitle(if (ready) "Monitoring is on" else "Tap to finish turning on monitoring")
-        .setContentText(when { !ready -> "Android needs this tap before the camera or microphone can be used."; !connected -> "Waiting for the internet."; else -> "Your parent can see what you allowed." })
-        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).addAction(0, "Turn off", action(MonitorService.OFF)).build()
+        .setContentTitle("Monitoring is on")
+        .setContentText(when { !ready -> "Open the app once to finish turning it on."; !connected -> "Waiting for the internet."; else -> "Linked to your parent's account." })
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).build()
 
-    fun live(kind: String, parent: String) = show(ID_LIVE, base(LIVE).setOngoing(true).setContentIntent(open()).setCategory(NotificationCompat.CATEGORY_CALL).setPriority(NotificationCompat.PRIORITY_HIGH)
-        .setContentTitle(if (kind == "camera") "Your camera is live" else "Your microphone is live").setContentText("$parent is ${if (kind == "camera") "watching" else "listening"} now.")
-        .setUsesChronometer(true).setWhen(System.currentTimeMillis()).addAction(0, "Stop now", action(MonitorService.STOP_SESSION)).build())
-    fun liveOver() = nm.cancel(ID_LIVE)
-
-    fun wanted(kind: String) = show(ID_WANTED, base(LIVE).setAutoCancel(true).setContentIntent(open()).setPriority(NotificationCompat.PRIORITY_HIGH)
-        .setContentTitle("Your parent wants to open the ${if (kind == "camera") "camera" else "microphone"}").setContentText("Tap to allow it. If you do nothing, it stays off.").build())
-    fun info(title: String, text: String) = show(ID_INFO, base(SECURITY).setAutoCancel(true).setContentIntent(open()).setContentTitle(title).setContentText(text).build())
-
+    /** Parent side only. */
     fun alert(n: Notice) = show(1000 + (n.id % 100_000).toInt(), base(when (n.type) {
         "online", "offline" -> PRESENCE; "low_battery" -> BATTERY; "paired", "unlinked", "security", "location_sharing" -> SECURITY; else -> SESSIONS
     }).setAutoCancel(true).setContentIntent(open("alerts")).setContentTitle(n.title).setContentText(n.body).build())
@@ -58,8 +53,5 @@ class Notices(private val c: Context) {
         nm.notify(id, n)
     }
 
-    companion object {
-        const val LINK = "link"; const val LIVE = "live"; const val SESSIONS = "sessions"; const val PRESENCE = "presence"; const val BATTERY = "battery"; const val SECURITY = "security"
-        const val ID_LINK = 1; const val ID_LIVE = 2; const val ID_WANTED = 3; const val ID_INFO = 4
-    }
+    companion object { const val LINK = "link"; const val SESSIONS = "sessions"; const val PRESENCE = "presence"; const val BATTERY = "battery"; const val SECURITY = "security"; const val ID_LINK = 1 }
 }

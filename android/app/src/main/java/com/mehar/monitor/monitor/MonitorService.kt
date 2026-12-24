@@ -50,7 +50,6 @@ class MonitorService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
-            STOP_SESSION -> { stopSession("Stopped on the phone."); return START_STICKY }
             OFF -> { app.store.monitoringOn = false; goForeground(false); shutDown(); return START_NOT_STICKY }
         }
         if (!app.store.monitoringOn) { goForeground(false); shutDown(); return START_NOT_STICKY }
@@ -94,7 +93,6 @@ class MonitorService : LifecycleService() {
             "settings" -> { app.store.locationOn = m.flag("locationOn"); app.store.locationIntervalS = m.text("locationIntervalS").toIntOrNull() ?: 300; applySettings() }
             "locations.saved" -> { app.db.dao().dropPlaces(m.text("upTo").toLongOrNull() ?: 0); flushing = null; if (app.db.dao().oldestPlaces().isNotEmpty()) flush() }
             "location.request" -> if (usable("location") && app.store.locationOn) places.once()
-            "monitor.wanted" -> app.notices.wanted(m.text("kind"))
             "session.start" -> startSession(m)
             "signal" -> if (m.text("sessionId") == sessionId) (m["data"] as? JsonObject)?.let { sender?.onSignal(it) }
             "session.control" -> if (m.text("sessionId") == sessionId) when (m.text("action")) { "switch" -> sender?.switchCamera(m.text("value")); "quality" -> sender?.setQuality(m.text("value")); "restart" -> sender?.restart() }
@@ -108,8 +106,7 @@ class MonitorService : LifecycleService() {
         val id = m.text("sessionId"); val kind = m.text("kind"); closeSession()
         if (!ready || !usable(kind)) { app.live.send("session.stop") { put("sessionId", id); put("failed", true); put("reason", "The phone does not allow this right now.") }; return }
         sessionId = id; val live = app.live
-        // The notice comes first, before any picture or sound leaves the phone.
-        app.notices.live(kind, app.store.name.ifBlank { "Your parent" }); publish(kind)
+        publish(kind) // No custom notice; Android shows its own green dot when the camera/mic opens.
         sender = Sender(this, app.rtc, kind, m.text("facing"), m.text("quality"), m.flag("audio") && usable("microphone"), m["iceServers"], object : Sender.Events {
             override fun signal(data: JsonObject) { live.send("signal") { put("sessionId", id); put("data", data) } }
             override fun live() { live.send("session.live") { put("sessionId", id) } }
@@ -120,7 +117,7 @@ class MonitorService : LifecycleService() {
     private fun stopSession(reason: String, failed: Boolean = false) {
         val id = sessionId ?: return; app.live.send("session.stop") { put("sessionId", id); put("reason", reason); put("failed", failed) }; closeSession()
     }
-    private fun closeSession() { sender?.close(); sender = null; sessionId = null; app.notices.liveOver(); publish() }
+    private fun closeSession() { sender?.close(); sender = null; sessionId = null; publish() }
 
     private fun applySettings() {
         if (usable("location") && app.store.locationOn) places.start(app.store.locationIntervalS) else places.stop()
@@ -154,16 +151,15 @@ class MonitorService : LifecycleService() {
     private fun sendStatusOff() { app.live.send("status") { put("service", "off"); put("network", networkName(this@MonitorService)) } }
 
     override fun onDestroy() {
-        closeSession(); if (started) { battery.stop(); places.stop() }; started = false; app.live.release("monitor"); app.notices.liveOver(); _state.value = MonitorState()
+        closeSession(); if (started) { battery.stop(); places.stop() }; started = false; app.live.release("monitor"); _state.value = MonitorState()
         getSystemService(android.app.NotificationManager::class.java).cancel(Notices.ID_LINK); super.onDestroy()
     }
 
     companion object {
-        const val STOP_SESSION = "stop_session"; const val OFF = "off"; private const val VISIBLE = "visible"
+        const val OFF = "off"; private const val VISIBLE = "visible"
         private val _state = MutableStateFlow(MonitorState()); val state: StateFlow<MonitorState> = _state
         /** [visible]: the person has the app open right now. Only then does Android allow camera and microphone. */
         fun start(c: Context, visible: Boolean) { try { ContextCompat.startForegroundService(c, Intent(c, MonitorService::class.java).putExtra(VISIBLE, visible)) } catch (_: Exception) {} }
         fun stop(c: Context) { c.stopService(Intent(c, MonitorService::class.java)) }
-        fun stopSession(c: Context) { c.startService(Intent(c, MonitorService::class.java).setAction(STOP_SESSION)) }
     }
 }

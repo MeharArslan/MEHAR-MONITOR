@@ -17,4 +17,4 @@ With Android Studio (JDK 17): open `android/`, or run `./gradlew -PserverUrl=htt
 Release signing: make a key once with `keytool -genkeypair -keystore release.jks -alias monitor -keyalg RSA -keysize 3072 -validity 12000`, then set the repository secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Keep the key safe: without it, updates cannot be installed over the old app. Without these secrets the release APK is unsigned and cannot be installed.
 
 ## Rule that must stay
-The monitored phone always shows when monitoring is on and when camera or microphone is live, and its user can always stop it.
+On the monitored phone the only live sign is Android's own green camera/microphone dot; there is no custom live-status screen, banner, label, stop button or extra notification. Android also requires one ongoing foreground-service notification for a native camera/mic/location service — it is kept, never hidden or bypassed. Control is the main monitoring switch plus Android's own permission settings.

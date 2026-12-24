@@ -11,9 +11,11 @@
 - [ ] Install, register, write down the recovery code, sign out and in
 - [ ] Link by QR and by typing; refuse once
 - [ ] Camera: back, front, switch, both, each quality, mute, photo, record
+- [ ] During any session the monitored phone shows NO custom screen, banner, label or extra notification — only Android's green dot (and the one ongoing foreground-service notice)
 - [ ] Microphone alone: Android shows only the microphone dot
 - [ ] Start with the other phone locked; restart it: "needs a tap" appears
-- [ ] Stop from the notification; switch camera access off during a session
+- [ ] Switch camera access off during a session: it ends. Turn monitoring off with the main switch: the session ends too
+- [ ] Revoke the camera permission in Android settings during a session: it ends
 - [ ] Change Wi-Fi to mobile data during a session: it returns within 45 seconds
 - [ ] Location update, interval, stop; battery with charger in and out
 - [ ] Offline, alerts with the app closed, unlink from each side

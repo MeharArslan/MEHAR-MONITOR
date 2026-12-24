@@ -51,7 +51,6 @@ class App : Application() {
         val was = store.role.value; if (was == Role.NONE) return
         store.signOut(); repo.close(); MonitorService.stop(this); notices.clearAll()
         db.dao().clearDevices(); db.dao().clearPlaces()
-        if (was == Role.DEVICE) notices.info("Monitoring link removed", "This phone is no longer linked to a parent.")
     }
 }
 val Context.app: App get() = applicationContext as App

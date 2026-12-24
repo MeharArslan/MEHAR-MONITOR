@@ -52,7 +52,7 @@
             android:foregroundServiceType="camera|microphone|location|specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keeps the family monitoring link connected. The person using the phone turned it on and can stop it from the notification." />
+                android:value="Keeps the family monitoring link connected. The person using the phone turned it on, always sees it is on, and can turn it off in the app or revoke permissions in Android settings." />
         </service>
         <receiver android:name=".monitor.BootReceiver" android:exported="false">
             <intent-filter>
