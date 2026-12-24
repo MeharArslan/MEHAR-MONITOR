@@ -144,38 +144,45 @@ fun batteryText(d: Device) = d.battery?.let { "$it%" + if (d.charging == true) "
 } }
 
 @Composable private fun DeviceScreen(d: Device, nav: NavHostController, back: () -> Unit) {
-    val app = LocalContext.current.app; val scope = rememberCoroutineScope(); val snack = remember { SnackbarHostState() }; var rename by remember { mutableStateOf(false) }; var remove by remember { mutableStateOf(false) }; var wipe by remember { mutableStateOf(false) }; val s = LocalSignals.current
+    val app = LocalContext.current.app; val scope = rememberCoroutineScope(); val snack = remember { SnackbarHostState() }; var rename by remember { mutableStateOf(false) }; var remove by remember { mutableStateOf(false) }; var wipe by remember { mutableStateOf(false) }; var pwd by remember { mutableStateOf(false) }; val s = LocalSignals.current
     fun run(done: String?, block: suspend () -> Result<*>) { scope.launch { block().onFailure { snack.showSnackbar(it.message ?: "It did not work.") }.onSuccess { if (done != null) snack.showSnackbar(done) } } }
     ListPage(d.name, back, snack, { IconButton({ rename = true }) { Icon(Icons.Rounded.Edit, "Rename") } }) {
         item { Panel { Line(Icons.Rounded.PhoneAndroid, d.model.ifBlank { d.name }, d.android) { OnlinePill(d) }; if (d.online && d.service == "limited") { Spacer(Modifier.height(12.dp)); Text("Camera and microphone need one tap on that phone first. Android asks for this after a restart.", color = s.warn) } } }
         item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Stat(Modifier.weight(1f), Icons.Rounded.Videocam, "Camera", if (d.can("camera")) "Allowed" else "Not allowed", s.info) { nav.navigate("camera/${d.id}") }; Stat(Modifier.weight(1f), Icons.Rounded.Mic, "Listen", if (d.can("microphone")) "Allowed" else "Not allowed", s.info) { nav.navigate("mic/${d.id}") } } }
         item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Stat(Modifier.weight(1f), Icons.Rounded.LocationOn, "Location", if (!d.can("location")) "Not allowed" else if (!d.locationOn) "Stopped" else ago(d.locationAt), MaterialTheme.colorScheme.primary) { nav.navigate("location/${d.id}") }; Stat(Modifier.weight(1f), Icons.Rounded.BatteryFull, d.battery?.let { "$it%" } ?: "-", if (d.charging == true) "Charging" else "Battery", batteryColor(d)) { nav.navigate("battery/${d.id}") } } }
         item { Heading("Status") }
-        item { Panel { Fact("Last seen", if (d.online) "Now" else stamp(d.lastSeen)); Fact("Last synchronization", stamp(d.lastSync)); Fact("Network", d.network); Fact("Monitoring service", when (d.service) { "ready" -> "Ready"; "limited" -> "Needs a tap"; else -> "Off" }); Fact("Linked since", stamp(d.linkedAt)); Fact("Device ID", d.id.take(8)) } }
+        item { Panel { Fact("Last seen", if (d.online) "Now" else stamp(d.lastSeen)); Fact("Last synchronization", stamp(d.lastSync)); Fact("Network", d.network); Fact("Monitoring service", when (d.service) { "ready" -> "Ready"; "limited" -> "Needs a tap"; else -> "Off" }); Fact("Login email", d.email); Fact("Linked since", stamp(d.linkedAt)); Fact("Device ID", d.id.take(8)) } }
         item { Heading("Permissions") }
         item { Panel { listOf("camera" to "Camera", "microphone" to "Microphone", "location" to "Location", "background_location" to "Location after restart", "notifications" to "Notifications").forEach { (k, label) -> val p = d.permissions[k]; Fact(label, when { p == null -> "Unknown"; p.on -> "On"; !p.granted -> "Blocked by Android"; else -> "Switched off by the user" }) }; Text("These can be changed only on that phone.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
-        item { Spacer(Modifier.height(4.dp)); OutlinedButton({ wipe = true }, Modifier.fillMaxWidth().height(50.dp)) { Text("Delete location and battery history") } }
+        item { Spacer(Modifier.height(4.dp)); OutlinedButton({ pwd = true }, Modifier.fillMaxWidth().height(50.dp)) { Text("Change login password") } }
+        item { OutlinedButton({ wipe = true }, Modifier.fillMaxWidth().height(50.dp)) { Text("Delete location and battery history") } }
         item { OutlinedButton({ remove = true }, Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Unlink this phone") } }
     }
     if (rename) AskText("Rename", "Name", "Save", d.name, onNo = { rename = false }) { v -> run("Renamed") { app.repo.patch(d.id, DevicePatch(name = v.take(60))) } }
+    if (pwd) AskText("Change login password", "New password (min 8)", "Save", type = KeyboardType.Password, text = "The monitored phone will need to sign in again with the new password.", onNo = { pwd = false }) { v -> if (v.length < 8) scope.launch { snack.showSnackbar("At least 8 characters.") } else run("Password changed") { attempt { app.net.api.setDevicePassword(d.id, DevicePasswordBody(v)) } } }
     if (wipe) Ask("Delete the history?", "All saved places and battery values of ${d.name} are deleted from the server. This cannot be undone.", "Delete", true, { wipe = false }) { run("History deleted") { app.repo.deleteHistory(d.id) } }
     if (remove) Ask("Unlink ${d.name}?", "You can no longer see this phone. To link it again you need a new code and the user's consent.", "Unlink", true, { remove = false }) { run(null) { app.repo.unlink(d.id) } }
 }
 
 @Composable private fun PairScreen(devices: List<Device>?, back: () -> Unit) {
-    val app = LocalContext.current.app; val scope = rememberCoroutineScope(); var pair by remember { mutableStateOf<PairCode?>(null) }; var error by remember { mutableStateOf<String?>(null) }; val before = remember { mutableStateOf<Int?>(null) }
-    fun make() { error = null; scope.launch { attempt { app.net.api.pairCode() }.onSuccess { pair = it }.onFailure { error = it.message } } }
-    LaunchedEffect(Unit) { make() }
-    LaunchedEffect(devices?.size) { val n = devices?.size ?: return@LaunchedEffect; val b = before.value; before.value = n; if (b != null && n > b) back() }
-    val p = pair; val left = p?.let { millis(it.expiresAt) - now() } ?: 0
-    Page("Add a phone", back) { pad -> Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (error != null) ErrorNote(error!!) { make() } else if (p == null) Loading() else {
-            val qr = remember(p.code) { try { com.journeyapps.barcodescanner.BarcodeEncoder().encodeBitmap("meharmonitor://pair?s=${android.net.Uri.encode(app.store.server.removePrefix("https://"))}&c=${p.code}", com.google.zxing.BarcodeFormat.QR_CODE, 640, 640) } catch (_: Exception) { null } }
-            Box(Modifier.size(250.dp).clip(MaterialTheme.shapes.medium).background(Color.White), Alignment.Center) { if (left > 0 && qr != null) androidx.compose.foundation.Image(qr.asImageBitmap(), "Pairing code", Modifier.size(234.dp)) else Text("Expired", color = Color.Black) }
-            Spacer(Modifier.height(18.dp)); Text(p.code, style = MaterialTheme.typography.displaySmall, letterSpacing = 3.sp); Text(if (left > 0) "Valid for ${clock(left)}" else "This code has expired.", color = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.height(8.dp)); TextButton({ make() }) { Text("Make a new code") }
+    val app = LocalContext.current.app; val scope = rememberCoroutineScope()
+    var name by rememberSaveable { mutableStateOf("") }; var email by rememberSaveable { mutableStateOf("") }; var pw by rememberSaveable { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }; var error by remember { mutableStateOf<String?>(null) }; var made by remember { mutableStateOf<Pair<String, String>?>(null) }
+    Form("Add a phone", back) {
+        Text("Make an account for the phone you want to monitor. On that phone, install the app, choose \"This phone will be monitored\", and sign in with these details. It appears here as soon as it signs in.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Field(name, { name = it }, "Name for this phone")
+        Field(email, { email = it }, "Account email", KeyboardType.Email)
+        Field(pw, { pw = it }, "Password (min 8)", KeyboardType.Password, ime = ImeAction.Done)
+        error?.let { ErrorNote(it) }
+        BigButton("Create account", busy, name.isNotBlank() && email.isNotBlank() && pw.length >= 8) {
+            busy = true; error = null
+            scope.launch { attempt { app.net.api.createDevice(CreateDeviceBody(name.trim(), email.trim(), pw)) }.onSuccess { made = email.trim() to pw; app.repo.refresh() }.onFailure { error = it.message }; busy = false }
         }
-        Spacer(Modifier.height(12.dp)); Panel { Text("On the other phone", style = MaterialTheme.typography.titleMedium); Spacer(Modifier.height(8.dp)); Text("1.  Install this app and choose \"This phone will be monitored\".\n2.  Scan this code, or type the server and the code.\n3.  The person using it reads who is asking and agrees.\n4.  They choose what you may use: camera, microphone, location.") }
-    } }
+    }
+    made?.let { pair -> AlertDialog({ back() }, { TextButton({ back() }) { Text("Done") } }, title = { Text("Account made") }, text = {
+        Column { Text("Sign in on the phone to be monitored with:"); Spacer(Modifier.height(10.dp))
+            androidx.compose.foundation.text.selection.SelectionContainer { Column { Text("Server:  ${app.store.server.removePrefix("https://")}"); Text("Email:  ${pair.first}"); Text("Password:  ${pair.second}") } } }
+    }) }
 }
 
 @Composable private fun AboutScreen(back: () -> Unit) = ListPage("About", back) {

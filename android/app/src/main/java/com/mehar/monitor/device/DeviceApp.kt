@@ -17,8 +17,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
 import com.mehar.monitor.monitor.MonitorService
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -60,36 +58,30 @@ private fun Context.has(p: String) = ContextCompat.checkSelfPermission(this, p) 
 private fun Context.granted(f: Feature) = f.permissions.any { has(it) }
 private fun Context.openSettings() = startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
 
-/** Linking: scan or type the code, see who is asking, agree. */
+/** The monitored phone signs in with the account the parent made. No QR, no pairing code. */
 @Composable fun Join(back: () -> Unit) {
     val app = LocalContext.current.app; val scope = rememberCoroutineScope()
-    var server by rememberSaveable { mutableStateOf(app.store.server.removePrefix("https://")) }; var code by rememberSaveable { mutableStateOf("") }; var name by rememberSaveable { mutableStateOf(Build.MODEL) }; var agree by rememberSaveable { mutableStateOf(false) }
-    var who by remember { mutableStateOf<PairPreview?>(null) }; var busy by remember { mutableStateOf(false) }; var error by remember { mutableStateOf<String?>(null) }
-    fun look() { val s = cleanServer(server); if (s == null) { error = "The server address is not right."; return }; app.store.server = s; busy = true; error = null; scope.launch { attempt { app.net.api.pairPreview(CodeBody(code)) }.onSuccess { who = it }.onFailure { error = it.message }; busy = false } }
-    val scan = rememberLauncherForActivityResult(ScanContract()) { r -> val u = r.contents?.let(Uri::parse) ?: return@rememberLauncherForActivityResult
-        if (u.scheme == "meharmonitor") { server = u.getQueryParameter("s").orEmpty(); code = u.getQueryParameter("c").orEmpty(); look() } else error = "This is not a Mehar Monitor code." }
-    val parent = who
-    BackHandler(parent != null) { who = null; agree = false }
-    if (parent == null) Form("Link this phone", back) {
-        Text("On the parent's phone open Devices, tap Add, and scan the code shown there.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        BigButton("Scan the code") { scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Point at the code on the parent's phone").setBeepEnabled(false)) }
-        Text("Or type it", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.titleMedium)
-        Field(server, { server = it }, "Server address", KeyboardType.Uri); Field(code, { code = it.uppercase() }, "Code", help = "8 letters, valid for 10 minutes", ime = ImeAction.Done); error?.let { ErrorNote(it) }
-        OutlinedButton({ look() }, Modifier.fillMaxWidth().height(50.dp), enabled = !busy && code.isNotBlank()) { Text("Continue") }
-    } else Form("Do you agree?", { who = null; agree = false }) {
-        Panel { Line(Icons.Rounded.SupervisorAccount, parent.parentName, parent.parentEmail) }
-        Text("wants to link this phone. If you agree, this person can see:")
-        Panel { Text("•  Battery and whether this phone is online\n•  Location, camera and microphone, but only the ones you switch on in the next step") }
-        Text("After you allow them, camera and microphone can be opened at any time without asking you again. You always see a notification while monitoring is on. Android's green camera and microphone dot stays visible. You can stop a session, switch monitoring off, or remove the link at any time.")
-        Field(name, { name = it }, "Name for this phone", ime = ImeAction.Done)
-        Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { agree = !agree }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) { Checkbox(agree, { agree = it }); Text("I use this phone, I know this person, and I agree.") }
+    var server by rememberSaveable { mutableStateOf(app.store.server.removePrefix("https://")) }
+    var email by rememberSaveable { mutableStateOf("") }; var pw by rememberSaveable { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }; var error by remember { mutableStateOf<String?>(null) }
+    Form("Link this phone", back) {
+        Text("Enter the server address and the account your parent made for this phone.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Field(server, { server = it }, "Server address", KeyboardType.Uri)
+        Field(email, { email = it }, "Account email", KeyboardType.Email)
+        Field(pw, { pw = it }, "Password", KeyboardType.Password, ime = ImeAction.Done)
         error?.let { ErrorNote(it) }
-        BigButton("Link this phone", busy, agree && name.isNotBlank()) { busy = true; error = null; scope.launch { attempt { app.net.api.pairClaim(ClaimBody(code, name.trim().take(60), "${Build.MANUFACTURER} ${Build.MODEL}".take(80), "Android ${Build.VERSION.RELEASE}", app.store.installId)) }.onSuccess { app.store.signIn(Role.DEVICE, it.access, it.refresh, it.parentName) }.onFailure { error = it.message }; busy = false } }
-        TextButton(back, Modifier.fillMaxWidth()) { Text("No, do not link") }
+        BigButton("Link this phone", busy, server.isNotBlank() && email.isNotBlank() && pw.isNotBlank()) {
+            val s = cleanServer(server); if (s == null) { error = "The server address is not right."; return@BigButton }
+            app.store.server = s; busy = true; error = null
+            scope.launch {
+                attempt { app.net.api.deviceLogin(DeviceLoginBody(email.trim(), pw, "${Build.MANUFACTURER} ${Build.MODEL}".take(80), "Android ${Build.VERSION.RELEASE}", app.store.installId)) }
+                    .onSuccess { app.store.signIn(Role.DEVICE, it.access, it.refresh, it.parentName) }.onFailure { error = it.message }
+                busy = false
+            }
+        }
     }
 }
 
-/** The monitored phone's own screen: what is on, who can see it, and how to stop it. */
 @SuppressLint("BatteryLife")
 @Composable fun DeviceApp() {
     val c = LocalContext.current; val app = c.app; val scope = rememberCoroutineScope(); val state by MonitorService.state.collectAsStateWithLifecycle(); val connected by app.live.connected.collectAsStateWithLifecycle(); val signals = LocalSignals.current

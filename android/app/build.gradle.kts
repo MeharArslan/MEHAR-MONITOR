@@ -60,5 +60,4 @@ dependencies {
     implementation("com.squareup.retrofit2:converter-kotlinx-serialization:2.11.0")
     implementation("io.github.webrtc-sdk:android:150.7871.10")
     implementation("org.osmdroid:osmdroid-android:6.1.20")
-    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }

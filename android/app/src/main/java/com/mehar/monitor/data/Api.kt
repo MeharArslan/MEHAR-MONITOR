@@ -34,7 +34,7 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
 @Serializable data class Perm(val granted: Boolean = false, val allowed: Boolean = false) { val on get() = granted && allowed }
 @Serializable data class OpenSession(val id: String, val kind: String, val state: String, val since: String)
 @Serializable data class Device(
-    val id: String, val name: String, val model: String = "", val android: String = "", val locationOn: Boolean = true, val locationIntervalS: Int = 300, val lowBattery: Int = 20,
+    val id: String, val name: String, val email: String = "", val model: String = "", val android: String = "", val locationOn: Boolean = true, val locationIntervalS: Int = 300, val lowBattery: Int = 20,
     val linkedAt: String = "", val online: Boolean = false, val lastSeen: String? = null, val lastSync: String? = null, val service: String = "off", val network: String = "unknown",
     val battery: Int? = null, val charging: Boolean? = null, val batteryTemp: Float? = null, val batteryHealth: String? = null, val batteryAt: String? = null,
     val lat: Double? = null, val lng: Double? = null, val accuracy: Float? = null, val locationAt: String? = null,
@@ -53,9 +53,7 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
 @Serializable data class NoticePage(val unread: Int = 0, val items: List<Notice> = emptyList())
 @Serializable data class Place(val lat: Double, val lng: Double, val accuracy: Float? = null, val at: String)
 @Serializable data class Charge(val level: Int, val charging: Boolean, val temp: Float? = null, val at: String)
-@Serializable data class PairCode(val code: String, val expiresAt: String)
-@Serializable data class PairPreview(val parentName: String, val parentEmail: String)
-@Serializable data class PairReply(val access: String, val refresh: String, val deviceId: String, val parentName: String)
+@Serializable data class DeviceLoginReply(val access: String, val refresh: String, val deviceId: String, val parentName: String)
 @Serializable data class LoginRow(val id: String, val since: String, val lastUsed: String, val label: String = "", val current: Boolean = false)
 @Serializable data class SecurityRow(val type: String, val ip: String? = null, val detail: String = "", val at: String)
 @Serializable data class RecoveryReply(val recoveryCode: String)
@@ -67,8 +65,9 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
 @Serializable data class RecoverBody(val email: String, val recoveryCode: String, val password: String)
 @Serializable data class PasswordBody(val password: String)
 @Serializable data class ChangePasswordBody(val password: String, val newPassword: String)
-@Serializable data class CodeBody(val code: String)
-@Serializable data class ClaimBody(val code: String, val name: String, val model: String, val android: String, val installId: String, val consent: Boolean = true)
+@Serializable data class CreateDeviceBody(val name: String, val email: String, val password: String)
+@Serializable data class DeviceLoginBody(val email: String, val password: String, val model: String = "", val android: String = "", val installId: String = "")
+@Serializable data class DevicePasswordBody(val password: String)
 @Serializable data class MePatch(val name: String? = null, val retentionDays: Int? = null)
 @Serializable data class DevicePatch(val name: String? = null, val locationOn: Boolean? = null, val locationIntervalS: Int? = null, val lowBattery: Int? = null)
 @Serializable data class MediaBody(val deviceId: String, val sessionId: String, val kind: String, val fileName: String, val bytes: Long, val durationMs: Long)
@@ -87,9 +86,9 @@ interface Api {
     @GET("v1/auth/sessions") suspend fun logins(): List<LoginRow>
     @DELETE("v1/auth/sessions/{id}") suspend fun endLogin(@Path("id") id: String): Ok
     @GET("v1/security-events") suspend fun securityEvents(): List<SecurityRow>
-    @POST("v1/pairings") suspend fun pairCode(): PairCode
-    @POST("v1/pairings/preview") suspend fun pairPreview(@Body b: CodeBody): PairPreview
-    @POST("v1/pairings/claim") suspend fun pairClaim(@Body b: ClaimBody): PairReply
+    @POST("v1/devices") suspend fun createDevice(@Body b: CreateDeviceBody): Device
+    @POST("v1/auth/device-login") suspend fun deviceLogin(@Body b: DeviceLoginBody): DeviceLoginReply
+    @POST("v1/devices/{id}/password") suspend fun setDevicePassword(@Path("id") id: String, @Body b: DevicePasswordBody): Ok
     @GET("v1/devices") suspend fun devices(): List<Device>
     @PATCH("v1/devices/{id}") suspend fun patchDevice(@Path("id") id: String, @Body b: DevicePatch): Device
     @DELETE("v1/devices/{id}") suspend fun unlink(@Path("id") id: String): Ok

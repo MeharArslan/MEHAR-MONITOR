@@ -11,8 +11,9 @@ JSON over HTTPS. `Authorization: Bearer <access>`. Errors: `{ "code", "message" 
 | GET | `/v1/security-events` | P | |
 | GET, PATCH | `/v1/me` | P | Name, `retentionDays` |
 | POST | `/v1/me/recovery-code` `/v1/me/delete` | P | Need the password |
-| POST | `/v1/pairings` | P | New code, 10 minutes |
-| POST | `/v1/pairings/preview` `claim` | – | Who asks; link with `consent: true` |
+| POST | `/v1/devices` | P | Create a monitored account (name, email, password) |
+| POST | `/v1/devices/:id/password` | P | Change a monitored account's login password |
+| POST | `/v1/auth/device-login` | – | The monitored phone signs in (email, password) |
 | GET | `/v1/devices[/:id]` | P | State, permissions, open session |
 | PATCH, DELETE | `/v1/devices/:id` | P | Name, location, low battery; unlink |
 | GET | `/v1/devices/:id/locations` `battery` | P | History |

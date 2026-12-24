@@ -9,7 +9,9 @@
 
 ## To do on two phones, on different networks (one Wi-Fi, one mobile data)
 - [ ] Install, register, write down the recovery code, sign out and in
-- [ ] Link by QR and by typing; refuse once
+- [ ] Parent creates a monitored account (name, email, password)
+- [ ] Monitored phone signs in with it and appears under the parent automatically
+- [ ] Parent changes the monitored account password; phone must sign in again
 - [ ] Camera: back, front, switch, both, each quality, mute, photo, record
 - [ ] During any session the monitored phone shows NO custom screen, banner, label or extra notification — only Android's green dot (and the one ongoing foreground-service notice)
 - [ ] Microphone alone: Android shows only the microphone dot

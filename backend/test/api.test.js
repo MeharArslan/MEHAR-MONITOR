@@ -20,7 +20,7 @@ const socket = async (tok) => {
   return ws;
 };
 let n = 0; const parent = async () => (await http('POST', '/v1/auth/register', null, { name: 'Parent', email: `p${++n}@test.com`, password: 'password1' })).b;
-const pair = async (p, name = 'Phone') => { const c = (await http('POST', '/v1/pairings', p.access)).b.code; return (await http('POST', '/v1/pairings/claim', null, { code: c.toLowerCase(), name, model: 'Pixel', android: '15', installId: 'i1', consent: true })).b; };
+let dn = 0; const pair = async (p, name = 'Phone') => { const em = `dev${++dn}@test.com`; await http('POST', '/v1/devices', p.access, { name, email: em, password: 'devpass12' }); const login = (await http('POST', '/v1/auth/device-login', null, { email: em, password: 'devpass12', model: 'Pixel', android: '15', installId: 'i1' })).b; return { ...login, email: em }; };
 const all = (v) => Object.fromEntries(['camera', 'microphone', 'location'].map((k) => [k, { granted: v, allowed: v }]));
 const ready = async (d, perms = all(true)) => { const w = await socket(d.access); await w.next('settings'); w.tell({ t: 'permissions', items: perms }); w.tell({ t: 'status', battery: 80, charging: false, service: 'ready', network: 'wifi' }); return w; };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -48,14 +48,18 @@ test('recovery code resets the password once and signs everyone out', async () =
   assert.equal((await http('POST', '/v1/auth/recover', null, { email, recoveryCode: p.recoveryCode, password: 'x'.repeat(9) })).s, 401);
   assert.equal((await http('POST', '/v1/auth/login', null, { email, password: 'newpassword' })).s, 200);
 });
-test('pairing: needs consent, shows who asks, one use, expires', async () => {
-  const p = await parent(); const c = (await http('POST', '/v1/pairings', p.access)).b.code;
-  const pre = await http('POST', '/v1/pairings/preview', null, { code: c }); assert.equal(pre.b.parentName, 'Parent'); assert.ok(!pre.b.parentEmail.includes(p.user.email.split('@')[0] + '@'));
-  const claim = { code: c, name: 'A', model: 'm', android: '14', installId: 'x', consent: true };
-  assert.equal((await http('POST', '/v1/pairings/claim', null, { ...claim, consent: false })).s, 400);
-  const two = await Promise.all([http('POST', '/v1/pairings/claim', null, claim), http('POST', '/v1/pairings/claim', null, claim)]); assert.deepEqual(two.map((x) => x.s).sort(), [200, 404]);
-  const c2 = (await http('POST', '/v1/pairings', p.access)).b.code; await db.q("update device_pairings set expires_at=now()-interval '1 second' where claimed_at is null");
-  assert.equal((await http('POST', '/v1/pairings/preview', null, { code: c2 })).s, 404);
+test('parent creates a monitored account; the phone logs in with it; email unique', async () => {
+  const p = await parent();
+  const mk = await http('POST', '/v1/devices', p.access, { name: 'Kid', email: 'kid1@test.com', password: 'kidpass12' });
+  assert.equal(mk.s, 200); assert.equal(mk.b.email, 'kid1@test.com'); assert.equal(mk.b.online, false);
+  assert.equal((await http('POST', '/v1/devices', p.access, { name: 'Kid2', email: 'KID1@test.com', password: 'x2345678' })).s, 409);
+  assert.equal((await http('POST', '/v1/auth/device-login', null, { email: 'kid1@test.com', password: 'wrong' })).s, 401);
+  const login = await http('POST', '/v1/auth/device-login', null, { email: 'KID1@test.com', password: 'kidpass12', model: 'Pixel 9', android: '15' });
+  assert.equal(login.s, 200); assert.ok(login.b.deviceId && login.b.parentName === 'Parent');
+  assert.equal((await http('GET', `/v1/devices/${login.b.deviceId}`, p.access)).b.model, 'Pixel 9');
+  assert.equal((await http('POST', '/v1/devices/' + login.b.deviceId + '/password', p.access, { password: 'newpass12' })).s, 200);
+  assert.equal((await http('POST', '/v1/auth/device-login', null, { email: 'kid1@test.com', password: 'kidpass12' })).s, 401);
+  assert.equal((await http('POST', '/v1/auth/device-login', null, { email: 'kid1@test.com', password: 'newpass12' })).s, 200);
 });
 test('another account sees and controls nothing', async () => {
   const p = await parent(), x = await parent(); const d = await pair(p); const dw = await ready(d); const id = d.deviceId;
@@ -80,8 +84,8 @@ test('camera session: signaling both ways, controls, stop from the phone, histor
   pw.tell({ t: 'session.control', sessionId: s.sessionId, action: 'switch', value: 'back' }); assert.equal((await dw.next('session.control')).value, 'back');
   assert.equal((await http('POST', '/v1/media', p.access, { deviceId: d.deviceId, sessionId: s.sessionId, kind: 'image', fileName: 'a.jpg', bytes: 5, durationMs: 0 })).s, 200);
   dw.tell({ t: 'session.stop', sessionId: s.sessionId }); assert.equal((await pw.next('session.ended')).by, 'device'); await pause(100);
-  const act = (await http('GET', `/v1/activity?deviceId=${d.deviceId}`, p.access)).b.map((a) => a.type); for (const t of ['paired', 'online', 'camera_started', 'camera_ended', 'image_captured']) assert.ok(act.includes(t), t);
-  assert.equal((await http('GET', '/v1/activity?type=paired,online', p.access)).b.length, 2);
+  const act = (await http('GET', `/v1/activity?deviceId=${d.deviceId}`, p.access)).b.map((a) => a.type); for (const t of ['created', 'online', 'camera_started', 'camera_ended', 'image_captured']) assert.ok(act.includes(t), t);
+  assert.equal((await http('GET', '/v1/activity?type=created,online', p.access)).b.length, 2);
   const h = (await http('GET', '/v1/sessions?kind=camera', p.access)).b; assert.equal(h[0].endedBy, 'device'); [pw, dw].forEach((k) => k.close());
 });
 test('microphone works with the camera switched off; camera is refused', async () => {

@@ -13,7 +13,7 @@ const body = (properties, required = Object.keys(properties)) => ({ body: { type
 const idParam = { params: { type: 'object', properties: { id: uuid }, required: ['id'] } };
 const err = (status, code2, message) => Object.assign(new Error(message), { statusCode: status, code: code2 });
 
-const DEVICE = `select d.id,d.name,d.model,d.android,d.location_on "locationOn",d.location_interval_s "locationIntervalS",d.low_battery "lowBattery",d.linked_at "linkedAt",
+const DEVICE = `select d.id,d.name,d.email,d.model,d.android,d.location_on "locationOn",d.location_interval_s "locationIntervalS",d.low_battery "lowBattery",d.linked_at "linkedAt",
   s.online,s.last_seen "lastSeen",s.last_sync "lastSync",s.service,s.network,s.battery,s.charging,s.battery_temp "batteryTemp",s.battery_health "batteryHealth",s.battery_at "batteryAt",
   s.lat,s.lng,s.accuracy,s.location_at "locationAt",
   coalesce((select jsonb_object_agg(p.name,jsonb_build_object('granted',p.granted,'allowed',p.allowed)) from device_permissions p where p.device_id=d.id),'{}') permissions,
@@ -112,29 +112,34 @@ export async function buildApp({ db, cfg }) {
     await revokeAll(req.p.sub); await db.q('delete from users where id=$1', [req.p.sub]); return { ok: true };
   });
 
-  // ---- pairing: the parent makes a code, the other phone sees who it is from and agrees
-  app.post('/v1/pairings', { ...user, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req) => {
-    await db.q('delete from device_pairings where owner_id=$1 and claimed_at is null', [req.p.sub]);
-    const c = code(8); const r = await db.one("insert into device_pairings(owner_id,code_hash,expires_at) values($1,$2,now()+interval '10 minutes') returning expires_at \"expiresAt\"", [req.p.sub, sha(c)]);
-    return { code: `${c.slice(0, 4)}-${c.slice(4)}`, ...r };
-  });
-  const open = 'select p.id,p.owner_id,u.name,u.email from device_pairings p join users u on u.id=p.owner_id where p.code_hash=$1 and p.claimed_at is null and p.expires_at>now()';
-  const badCode = () => err(404, 'bad_code', 'This code is wrong or has expired. Ask for a new one.');
-  app.post('/v1/pairings/preview', { ...strict, schema: body({ code: T(20) }) }, async (req) => {
-    const p = await db.one(open, [sha(cleanCode(req.body.code))]); if (!p) throw badCode();
-    return { parentName: p.name, parentEmail: p.email.replace(/^(.{2}).*(@.*)$/, '$1***$2') };
-  });
+  // ---- the parent creates a monitored account; the phone just logs in with it (no pairing code, no QR)
   const permItems = { type: 'object', additionalProperties: false, properties: Object.fromEntries(PERMS.map((p) => [p, { type: 'object', additionalProperties: false, required: ['granted', 'allowed'], properties: { granted: { type: 'boolean' }, allowed: { type: 'boolean' } } }])) };
-  app.post('/v1/pairings/claim', { ...strict, schema: body({ code: T(20), name: T(60), model: T(80, 0), android: T(40, 0), installId: T(80), consent: { const: true } }) }, async (req) => {
+  app.post('/v1/devices', { ...user, schema: body({ name: T(60), email, password }) }, async (req) => {
     const b = req.body;
-    const out = await db.tx(async (t) => {
-      const p = await t.one(`${open} for update of p`, [sha(cleanCode(b.code))]); if (!p) throw badCode();
-      const d = await t.one('insert into devices(owner_id,name,model,android,install_id) values($1,$2,$3,$4,$5) returning id,name', [p.owner_id, b.name, b.model, b.android, b.installId]);
-      await t.q('insert into device_status(device_id) values($1)', [d.id]); await t.q('update device_pairings set claimed_at=now(),device_id=$2 where id=$1', [p.id, d.id]);
-      return { d, p, tok: await issue(t, { typ: 'device', sub: d.id }, undefined, b.model) };
-    });
-    await hub.activity(out.p.owner_id, out.d, 'paired', b.model); await hub.notify(out.p.owner_id, out.d, 'paired', `${out.d.name} is linked`, 'The person using the phone agreed to monitoring.'); hub.changed(out.p.owner_id, out.d.id);
-    return { ...out.tok, deviceId: out.d.id, parentName: out.p.name };
+    try {
+      const d = await db.tx(async (t) => {
+        const dev = await t.one('insert into devices(owner_id,name,email,password_hash) values($1,$2,$3,$4) returning id,name', [req.p.sub, b.name.trim(), b.email.trim().toLowerCase(), await hashSecret(b.password)]);
+        await t.q('insert into device_status(device_id) values($1)', [dev.id]);
+        return dev;
+      });
+      await hub.activity(req.p.sub, d, 'created', d.name); hub.changed(req.p.sub, d.id);
+      return owned(d.id, req.p.sub);
+    } catch (e) { if (e.code === '23505') throw err(409, 'email_taken', 'This email is already used by another phone.'); throw e; }
+  });
+  // Change a monitored account's login password
+  app.post('/v1/devices/:id/password', { ...user, schema: { ...idParam, ...body({ password }) } }, async (req) => {
+    const d = await owned(req.params.id, req.p.sub);
+    await db.q('update devices set password_hash=$2 where id=$1', [d.id, await hashSecret(req.body.password)]);
+    await db.q('update refresh_tokens set revoked_at=now() where device_id=$1 and revoked_at is null', [d.id]);
+    return { ok: true };
+  });
+  // The monitored phone signs in with the email/password the parent made
+  app.post('/v1/auth/device-login', { ...strict, schema: body({ email: T(200), password: T(200), model: T(80, 0), android: T(40, 0), installId: T(80, 0) }, ['email', 'password']) }, async (req) => {
+    const b = req.body; const dev = await db.one('select id,owner_id,password_hash,name from devices where email=$1', [b.email.trim().toLowerCase()]);
+    if (!(await checkSecret(b.password, dev?.password_hash))) throw err(401, 'wrong_login', 'Email or password is wrong.');
+    await db.q("update devices set model=coalesce(nullif($2,''),model),android=coalesce(nullif($3,''),android),install_id=coalesce(nullif($4,''),install_id) where id=$1", [dev.id, b.model, b.android, b.installId]);
+    const parent = await db.one('select name from users where id=$1', [dev.owner_id]);
+    return { ...(await issue(db, { typ: 'device', sub: dev.id }, undefined, b.model)), deviceId: dev.id, parentName: parent?.name ?? '' };
   });
 
   // ---- devices, parent side
@@ -182,7 +187,7 @@ export async function buildApp({ db, cfg }) {
       await db.q(own ? `delete from ${t} x using users u where u.id=x.owner_id and x.at<now()-make_interval(days=>u.retention_days)` : `delete from ${t} x using devices d, users u where d.id=x.device_id and u.id=d.owner_id and x.at<now()-make_interval(days=>u.retention_days)`);
     await db.q("delete from monitoring_sessions s using users u where u.id=s.owner_id and s.ended_at<now()-make_interval(days=>u.retention_days)");
     await db.q("delete from refresh_tokens where expires_at<now() or coalesce(revoked_at,rotated_at)<now()-interval '7 days'");
-    await db.q("delete from device_pairings where expires_at<now()-interval '1 day'"); await db.q("delete from security_events where at<now()-interval '365 days'");
+    await db.q("delete from security_events where at<now()-interval '365 days'");
   });
   return app;
 }

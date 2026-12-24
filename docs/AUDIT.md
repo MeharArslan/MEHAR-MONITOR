@@ -13,7 +13,7 @@ Read in full: `Final_Working_my-planning.html`, app-version 9.4, 5,071 lines (23
 | Login | Firebase Auth: email, Google, reset by email | File | Works on Firebase | Own server; reset with a recovery code |
 | Admin role | One fixed admin email | File | Works | Every parent has an own account |
 | Parent role | `isParentAdmin`, `assignedChildren` on the user | Chat | Works | Linking by code, with consent |
-| Linking | The admin assigns a child; no code, no consent step | Chat | Missing | QR or 8-letter code, 10 minutes, one use |
+| Linking | The admin makes user accounts; the user logs in on the phone and appears automatically; no code, no QR | Chat | Works | Matched: parent creates a monitored account (email + password); the phone logs in with it and appears automatically. No QR, no pairing code |
 | Live camera | WebRTC, signaling in Firestore, opened without asking | Chat | July: failed across networks. Owner now: works across networks | WebRTC over own server and TURN |
 | Front / back | Parent sends a switch request | Chat | Works | Kept |
 | Both cameras | Split screen where the phone allows it | Chat | Depends on the phone | Kept, needs Android 11+ and a phone that supports it |
