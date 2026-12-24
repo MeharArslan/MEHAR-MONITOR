@@ -46,7 +46,7 @@ import kotlinx.coroutines.launch
 
 @Composable private fun Picture(track: VideoTrack, modifier: Modifier, onView: (SurfaceViewRenderer) -> Unit) {
     val rtc = LocalContext.current.app.rtc
-    AndroidView({ c -> SurfaceViewRenderer(c).apply { init(rtc.egl.eglBaseContext, null); setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT); setEnableHardwareScaler(true); track.addSink(this); onView(this) } }, modifier, onRelease = { v -> try { track.removeSink(v) } catch (_: IllegalStateException) {}; v.release() })
+    AndroidView({ c -> SurfaceViewRenderer(c).apply { init(rtc.egl.eglBaseContext, null); setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT); setEnableHardwareScaler(true); try { track.addSink(this) } catch (_: Exception) {}; onView(this) } }, modifier, onRelease = { v -> try { track.removeSink(v) } catch (_: Exception) {}; v.release() })
 }
 @Composable private fun HealthPill(h: Health, phase: Phase) { val s = LocalSignals.current; when { phase == Phase.STARTING -> Pill("Connecting", s.warn); phase == Phase.RECONNECTING -> Pill("Reconnecting", s.warn); h.rtt > 400 || h.kbps in 1..60 -> Pill("Weak connection", s.warn); else -> Pill("Good connection", s.good) } }
 @Composable private fun Control(icon: ImageVector, label: String, on: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -61,7 +61,7 @@ import kotlinx.coroutines.launch
     Page(d.name, back, snack, { Box(Modifier.padding(end = 16.dp)) { if (s.phase == Phase.IDLE) OnlinePill(d) else HealthPill(s.health, s.phase) } }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
             Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black), Alignment.Center) {
-                if (s.videos.isNotEmpty()) Column(Modifier.fillMaxSize()) { s.videos.forEachIndexed { i, t -> key(t.id()) { Picture(t, Modifier.fillMaxWidth().weight(1f)) { if (i == 0) view = it } } } }
+                if (s.videos.isNotEmpty()) Column(Modifier.fillMaxSize()) { s.videos.forEachIndexed { i, t -> key(System.identityHashCode(t)) { Picture(t, Modifier.fillMaxWidth().weight(1f)) { if (i == 0) view = it } } } }
                 when {
                     s.phase == Phase.IDLE -> Column(Modifier.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(if (d.can("camera")) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff, null, Modifier.size(46.dp), tint = Color(0xFF9DADC6)); Spacer(Modifier.height(14.dp))
@@ -116,7 +116,7 @@ import kotlinx.coroutines.launch
     Page(d.name, back, snack, { Box(Modifier.padding(end = 16.dp)) { if (s.phase == Phase.IDLE) OnlinePill(d) else HealthPill(s.health, s.phase) } }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
             Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black), Alignment.Center) {
-                if (s.videos.isNotEmpty()) Column(Modifier.fillMaxSize()) { s.videos.forEach { t -> key(t.id()) { Picture(t, Modifier.fillMaxWidth().weight(1f)) {} } } }
+                if (s.videos.isNotEmpty()) Column(Modifier.fillMaxSize()) { s.videos.forEach { t -> key(System.identityHashCode(t)) { Picture(t, Modifier.fillMaxWidth().weight(1f)) {} } } }
                 when {
                     s.phase == Phase.IDLE -> Column(Modifier.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Rounded.ScreenShare, null, Modifier.size(46.dp), tint = Color(0xFF9DADC6)); Spacer(Modifier.height(14.dp))
