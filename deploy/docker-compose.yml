@@ -1,0 +1,54 @@
+name: mehar-monitor
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: monitor
+      POSTGRES_DB: monitor
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?run ./setup.sh first}
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U monitor"], interval: 5s, retries: 20 }
+  api:
+    build: ../backend
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      DATABASE_URL: postgres://monitor:${DB_PASSWORD}@db:5432/monitor
+      JWT_SECRET: ${JWT_SECRET:?run ./setup.sh first}
+      TURN_HOST: ${PUBLIC_IP}
+      TURN_PORT: "3479"
+      TURN_SECRET: ${TURN_SECRET}
+      REGISTRATION: ${REGISTRATION:-open}
+      TRUST_PROXY: "true"
+    ports: ["127.0.0.1:8095:8095"]
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8095/health"], interval: 30s, retries: 3 }
+  # Own TURN relay on port 3479, so a coturn that already uses 3478 is not touched.
+  turn:
+    image: coturn/coturn:4.6-alpine
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - -n
+      - --listening-port=3479
+      - --no-tls
+      - --no-dtls
+      - --no-cli
+      - --fingerprint
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET:?run ./setup.sh first}
+      - --realm=mehar-monitor
+      - --external-ip=${PUBLIC_IP:?run ./setup.sh first}
+      - --min-port=50000
+      - --max-port=50200
+      - --user-quota=12
+      - --total-quota=100
+      - --no-multicast-peers
+      - --denied-peer-ip=0.0.0.0-0.255.255.255
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=127.0.0.0-127.255.255.255
+      - --denied-peer-ip=169.254.0.0-169.254.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
+      - --log-file=stdout
+volumes: { db: {} }

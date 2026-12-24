@@ -1,0 +1,6 @@
+-keep class org.webrtc.** { *; }
+-dontwarn org.webrtc.**
+-keepattributes *Annotation*, InnerClasses, Signature
+-keep,includedescriptorclasses class com.mehar.monitor.**$$serializer { *; }
+-keepclassmembers class com.mehar.monitor.** { *** Companion; }
+-keepclasseswithmembers class com.mehar.monitor.** { kotlinx.serialization.KSerializer serializer(...); }
