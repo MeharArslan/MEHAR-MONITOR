@@ -7,7 +7,7 @@ import { createHmac } from 'node:crypto';
 
 const cfg = { jwt: 'x'.repeat(40), turnHost: 'turn.test', turnPort: 3479, turnSecret: 'secret', registration: 'open', offlineGraceMs: 150, answerMs: 600, dropMs: 500, pingMs: 5000, authPerMinute: 1000 };
 const base = process.env.TEST_DATABASE_URL; let db, app, port;
-before(async () => { db = makeDb(base); await db.q('drop schema public cascade'); await db.q('create schema public'); await migrate(db); await migrate(db); app = await buildApp({ db, cfg }); await app.listen({ port: 0, host: '127.0.0.1' }); port = app.server.address().port; });
+before(async () => { db = makeDb(base); await db.q('drop schema public cascade'); await db.q('create schema public'); await migrate(db); await migrate(db); app = await buildApp({ db, cfg: { ...cfg, adminEmail: 'mehararslan094@gmail.com', firebaseProjectId: 'test' }, verifyFirebase: async (t) => { const o = JSON.parse(t); return { uid: o.uid, email: (o.email || '').toLowerCase(), name: o.name || '', emailVerified: true }; } }); await app.listen({ port: 0, host: '127.0.0.1' }); port = app.server.address().port; });
 after(async () => { await app.close(); await db.close(); });
 
 const http = async (method, path, tok, body) => { const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { ...(tok && { authorization: `Bearer ${tok}` }), ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) }); return { s: r.status, b: await r.json() }; };
@@ -161,4 +161,17 @@ test('new features: screen session, geofence alerts, app usage, clear activity',
   await http('DELETE', '/v1/activity', p.access); assert.equal((await http('GET', '/v1/activity?', p.access)).b.length, 0);
   await app.dailySummary(); // runs without error even right after a clear
   [pw, dw].forEach((k) => k.close());
+});
+
+test('firebase: admin signs in as parent; everyone else auto-becomes a device under the admin', async () => {
+  const fb = (o, extra = {}) => http('POST', '/v1/auth/firebase', null, { idToken: JSON.stringify(o), ...extra });
+  const adm = await fb({ uid: 'adm1', email: 'mehararslan094@gmail.com', name: 'Arslan' });
+  assert.equal(adm.s, 200); assert.equal(adm.b.role, 'parent'); assert.ok(adm.b.access && adm.b.user.id);
+  const dev = await fb({ uid: 'kid1', email: 'kid@gmail.com', name: 'Kid Phone' }, { model: 'Realme', android: '14' });
+  assert.equal(dev.s, 200); assert.equal(dev.b.role, 'device'); assert.ok(dev.b.deviceId); assert.equal(dev.b.parentName, 'Arslan');
+  const dev2 = await fb({ uid: 'kid1', email: 'kid@gmail.com', name: 'Kid Phone' });
+  assert.equal(dev2.b.deviceId, dev.b.deviceId, 'same uid -> same device, no duplicate');
+  const list = await http('GET', '/v1/devices', adm.b.access); assert.ok(list.b.find((x) => x.id === dev.b.deviceId), 'admin sees the auto-provisioned device');
+  assert.equal((await http('GET', '/v1/device/self', dev.b.access)).s, 200, 'device token works');
+  assert.equal((await fb({ uid: 'x', email: '' })).s, 401, 'no email rejected');
 });

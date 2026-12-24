@@ -6,6 +6,7 @@ import websocket from '@fastify/websocket';
 import { randomUUID } from 'node:crypto';
 import { hashSecret, checkSecret, sha, token, code, cleanCode } from './crypto.js';
 import { makeHub, PERMS } from './hub.js';
+import { makeFirebaseVerifier } from './firebase.js';
 
 const ACCESS = '15m', REFRESH_DAYS = 60;
 const T = (max, min = 1) => ({ type: 'string', minLength: min, maxLength: max });
@@ -21,7 +22,7 @@ const DEVICE = `select d.id,d.name,d.email,d.model,d.android,d.location_on "loca
   (select jsonb_build_object('id',m.id,'kind',m.kind,'state',m.state,'since',coalesce(m.live_at,m.requested_at)) from monitoring_sessions m where m.device_id=d.id and m.state in ('requested','live')) session
   from devices d join device_status s on s.device_id=d.id`;
 
-export async function buildApp({ db, cfg }) {
+export async function buildApp({ db, cfg, verifyFirebase }) {
   const app = Fastify({ logger: cfg.logger ? { redact: ['req.headers.authorization'] } : false, trustProxy: cfg.trustProxy, bodyLimit: 128 * 1024 });
   const log = (e) => app.log.error(e);
   await app.register(jwt, { secret: cfg.jwt, sign: { expiresIn: ACCESS, algorithm: 'HS256' }, verify: { algorithms: ['HS256'] } });
@@ -143,6 +144,40 @@ export async function buildApp({ db, cfg }) {
     await db.q("update devices set model=coalesce(nullif($2,''),model),android=coalesce(nullif($3,''),android),install_id=coalesce(nullif($4,''),install_id) where id=$1", [dev.id, b.model, b.android, b.installId]);
     const parent = await db.one('select name from users where id=$1', [dev.owner_id]);
     return { ...(await issue(db, { typ: 'device', sub: dev.id }, undefined, b.model)), deviceId: dev.id, parentName: parent?.name ?? '' };
+  });
+
+  // ---- Firebase sign-in (MEHAR FINANCE account). Admin email = parent; everyone else auto-becomes a monitored device.
+  const ADMIN_EMAIL = (cfg.adminEmail || '').toLowerCase();
+  const fbVerify = verifyFirebase || (cfg.firebaseProjectId ? makeFirebaseVerifier(cfg.firebaseProjectId) : null);
+  const ensureAdmin = async () => {
+    let a = await db.one('select id,name from users where email=$1', [ADMIN_EMAIL]);
+    if (!a) a = await db.one('insert into users(name,email,password_hash,recovery_hash) values($1,$2,$3,$4) returning id,name', ['Parent', ADMIN_EMAIL, await hashSecret(token()), await hashSecret(token())]);
+    return a;
+  };
+  app.post('/v1/auth/firebase', { ...strict, schema: body({ idToken: T(8000), model: T(80, 0), android: T(40, 0), installId: T(80, 0) }, ['idToken']) }, async (req) => {
+    if (!fbVerify || !ADMIN_EMAIL) throw err(503, 'firebase_off', 'Firebase sign-in is not set up on this server.');
+    let tok; try { tok = await fbVerify(req.body.idToken); } catch { throw err(401, 'bad_token', 'Could not verify the sign-in. Please try again.'); }
+    if (!tok.email) throw err(401, 'no_email', 'This account has no email address.');
+    const b = req.body;
+    if (tok.email === ADMIN_EMAIL) {
+      let u = await db.one('select id,firebase_uid from users where firebase_uid=$1 or email=$2', [tok.uid, tok.email]);
+      if (!u) u = await db.one('insert into users(name,email,password_hash,recovery_hash,firebase_uid) values($1,$2,$3,$4,$5) returning id,firebase_uid', [tok.name || 'Parent', tok.email, await hashSecret(token()), await hashSecret(token()), tok.uid]);
+      else if (!u.firebase_uid) await db.q('update users set firebase_uid=$2 where id=$1', [u.id, tok.uid]);
+      return { ...(await issue(db, { typ: 'user', sub: u.id }, undefined, tok.name || 'web')), user: await me(u.id), role: 'parent' };
+    }
+    const admin = await ensureAdmin();
+    let d = await db.one('select id,name,owner_id from devices where firebase_uid=$1', [tok.uid]);
+    if (!d) {
+      d = await db.tx(async (t) => {
+        const dev = await t.one('insert into devices(owner_id,name,firebase_uid,model,android,install_id) values($1,$2,$3,$4,$5,$6) returning id,name', [admin.id, (tok.name || tok.email).slice(0, 60), tok.uid, b.model || '', b.android || '', b.installId || '']);
+        await t.q('insert into device_status(device_id) values($1)', [dev.id]);
+        return dev;
+      });
+      await hub.activity(admin.id, d, 'created', d.name); hub.changed(admin.id, d.id);
+    } else {
+      await db.q("update devices set model=coalesce(nullif($2,''),model),android=coalesce(nullif($3,''),android),install_id=coalesce(nullif($4,''),install_id) where id=$1", [d.id, b.model || '', b.android || '', b.installId || '']);
+    }
+    return { ...(await issue(db, { typ: 'device', sub: d.id }, undefined, b.model || 'web')), deviceId: d.id, parentName: admin.name, role: 'device' };
   });
 
   // ---- devices, parent side
