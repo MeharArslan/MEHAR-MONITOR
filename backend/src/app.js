@@ -15,7 +15,7 @@ const body = (properties, required = Object.keys(properties)) => ({ body: { type
 const idParam = { params: { type: 'object', properties: { id: uuid }, required: ['id'] } };
 const err = (status, code2, message) => Object.assign(new Error(message), { statusCode: status, code: code2 });
 
-const DEVICE = `select d.id,d.name,d.email,d.model,d.android,d.location_on "locationOn",d.location_interval_s "locationIntervalS",d.low_battery "lowBattery",d.linked_at "linkedAt",
+const DEVICE = `select d.id,d.name,coalesce(d.email,'') email,d.model,d.android,d.location_on "locationOn",d.location_interval_s "locationIntervalS",d.low_battery "lowBattery",d.linked_at "linkedAt",
   s.online,s.last_seen "lastSeen",s.last_sync "lastSync",s.service,s.network,s.battery,s.charging,s.battery_temp "batteryTemp",s.battery_health "batteryHealth",s.battery_at "batteryAt",
   s.lat,s.lng,s.accuracy,s.location_at "locationAt",
   coalesce((select jsonb_object_agg(p.name,jsonb_build_object('granted',p.granted,'allowed',p.allowed)) from device_permissions p where p.device_id=d.id),'{}') permissions,
