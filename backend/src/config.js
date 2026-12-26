@@ -8,7 +8,7 @@ export function loadConfig() {
     turnHost: process.env.TURN_HOST || '', turnPort: Number(process.env.TURN_PORT || 3479), turnSecret: process.env.TURN_SECRET || '',
     registration: process.env.REGISTRATION || 'open',       // open | closed
     adminEmail: (process.env.ADMIN_EMAIL || 'mehararslan094@gmail.com').toLowerCase(),
-    firebaseProjectId: process.env.FIREBASE_PROJECT_ID || 'mehar-finance-app',
+    firebaseProjectId: process.env.FIREBASE_PROJECT_ID || 'mehar-finance-app,mehar-enterprise',
     trustProxy: process.env.TRUST_PROXY === 'true',
     logger: true,
     offlineGraceMs: 20_000, answerMs: 30_000, dropMs: 45_000, pingMs: 25_000, authPerMinute: 10,
